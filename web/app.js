@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let profiles=[],activeProfile=null,progressTimer=null,snapshotList=[],diffResult=null,diffPage=1;
+let profiles=[],activeProfile=null,progressTimer=null,snapshotList=[],diffResult=null,diffPage=1,editingProfileId=null;
 let currentView='instances',importMode='batch';
 let auditResult=null,reportList=[],reportPage=1,reportDetail=null,reportRowPage=1,snapshotPage=1;
 let session='',busy=false,groups=[],page=1,total=0,preview=null,previewPage=1,lastReport='';
@@ -14,7 +14,7 @@ async function call(action){const headers={'Content-Type':'application/json'};if
  const raw=await r.text();let d;try{d=JSON.parse(raw)}catch{d={error:raw.slice(0,300)||'响应不是 JSON'}}
  if(r.status===401&&action.action!=='login'){reset();throw Error('会话已失效，请重新登录')}
  if(!r.ok)throw Error('HTTP '+r.status+'：'+(d.error||'操作失败'));return d}
-function reset(){auditResult=null;reportList=[];reportDetail=null;reportPage=reportRowPage=snapshotPage=1;$('auditCard').hidden=true;$('auditDetails').replaceChildren();$('reportDetail').hidden=true;$('reportDetailBody').replaceChildren();for(const id of ['portFilter','reportQuery','reportFilter','reportRowQuery','snapshotSearch','snapshotScope','diffQuery','diffField','exportSearch'])$(id).value='';$('exportScope').value='all';$('exportPicker').hidden=true;currentView='instances';importMode='batch';session='';activeProfile=null;snapshotList=[];diffResult=null;$('diffResult').hidden=true;['snapshotsBody','diffBody','diffCounts','sourceSnapshot','targetSnapshot','snapshotGroups','diffGroups'].forEach(id=>$(id).replaceChildren());groups=[];page=1;total=0;preview=null;lastReport='';$('workspace').hidden=true;$('login').hidden=false;$('logout').hidden=true;$('connection').textContent='未连接';$('password').value='';$('importText').value='';$('importFile').value='';$('query').value='';$('singleName').value='';$('singleId').value='';$('singleAddress').value='';$('singleTags').value='[]';$('singleMeta').value='{}';['instancesBody','previewBody','reportsBody','exportGroups','group'].forEach(id=>$(id).replaceChildren());$('previewCard').hidden=true;$('resultCard').hidden=true;$('singleCard').hidden=true;$('batchCard').hidden=false;$('groupCount').textContent='—';$('instanceCount').textContent='—';$('matchCount').textContent='—'}
+function reset(){clearProfileForm();auditResult=null;reportList=[];reportDetail=null;reportPage=reportRowPage=snapshotPage=1;$('auditCard').hidden=true;$('auditDetails').replaceChildren();$('reportDetail').hidden=true;$('reportDetailBody').replaceChildren();for(const id of ['portFilter','reportQuery','reportFilter','reportRowQuery','snapshotSearch','snapshotScope','diffQuery','diffField','exportSearch'])$(id).value='';$('exportScope').value='all';$('exportPicker').hidden=true;currentView='instances';importMode='batch';session='';activeProfile=null;snapshotList=[];diffResult=null;$('diffResult').hidden=true;['snapshotsBody','diffBody','diffCounts','sourceSnapshot','targetSnapshot','snapshotGroups','diffGroups'].forEach(id=>$(id).replaceChildren());groups=[];page=1;total=0;preview=null;lastReport='';$('workspace').hidden=true;$('login').hidden=false;$('logout').hidden=true;$('connection').textContent='未连接';$('password').value='';$('importText').value='';$('importFile').value='';$('query').value='';$('singleName').value='';$('singleId').value='';$('singleAddress').value='';$('singleTags').value='[]';$('singleMeta').value='{}';['instancesBody','previewBody','reportsBody','exportGroups','group'].forEach(id=>$(id).replaceChildren());$('previewCard').hidden=true;$('resultCard').hidden=true;$('singleCard').hidden=true;$('batchCard').hidden=false;$('groupCount').textContent='—';$('instanceCount').textContent='—';$('matchCount').textContent='—'}
 function show(view,mode='batch'){
  // Every import entry starts a new UI flow. No stale preview, confirmation or result
  // can carry from single-instance, batch or cross-environment sync to another flow.
@@ -29,6 +29,7 @@ function show(view,mode='batch'){
   $('backFromImport').hidden=mode==='batch';
   if(mode==='single')$('singleForm').reset();
  }
+ if(currentView==='profiles'&&view!=='profiles')clearProfileForm();
  currentView=view;
  document.querySelectorAll('.content>section').forEach(x=>x.hidden=x.id!=='view-'+view);
  document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.view===(view==='import'&&mode==='single'?'instances':view==='import'&&mode==='sync'?'diff':view)))
@@ -93,11 +94,56 @@ $('selectAll').onclick=()=>{for(const l of $('exportGroups').querySelectorAll('l
 $('clearSelection').onclick=()=>{$('exportGroups').querySelectorAll('input').forEach(x=>x.checked=false);renderExport()};
 $('exportForm').onsubmit=e=>{e.preventDefault();task(async()=>{const all=$('exportScope').value==='all',services=all?[]:exportSelected();if(!all&&!services.length)throw Error('请至少选择一个服务组；不会自动改为全量导出');const d=await call({action:'export',format:$('exportFormat').value,services});download(d.filename,d.content,d.encoding);message('已导出 '+d.count+' 条实例')})};
 $('reportRefresh').onclick=()=>task(loadReports);
-async function loadProfiles(preferred){const r=await fetch('/api/info',{cache:'no-store'});if(!r.ok)throw Error('无法读取连接配置');const d=await r.json();profiles=d.profiles;const sel=$('profileSelect'),old=preferred||sel.value;sel.replaceChildren(...profiles.map(p=>new Option(p.name+' · '+p.url,p.id)));sel.value=profiles.some(p=>p.id===old)?old:d.default_id;renderProfile();$('version').textContent='V'+d.version;$('profilesBody').replaceChildren();for(const p of profiles)row($('profilesBody'),[p.name,p.url,p.username])}
+function clearProfileForm(){
+ editingProfileId=null;$('profileForm').reset();$('profileHeading').textContent='新增连接';
+ $('profileUrl').readOnly=false;$('profileUser').readOnly=false;$('profileSave').textContent='保存连接';
+ $('profileCancel').hidden=true;$('profileEditHint').hidden=true;
+}
+function editProfile(p){
+ if(busy)return;editingProfileId=p.id;$('profileHeading').textContent='修改连接';
+ $('profileName').value=p.name;$('profileUrl').value=p.url;$('profileUser').value=p.username;
+ const active=p.id===activeProfile?.id;
+ $('profileUrl').readOnly=active;$('profileUser').readOnly=active;
+ $('profileEditHint').textContent=active?'当前连接仅可修改名称。请切换连接后修改地址或用户名。':'如已有历史数据，仅可修改名称。';
+ $('profileEditHint').hidden=false;$('profileSave').textContent='保存修改';$('profileCancel').hidden=false;
+ $('profileName').focus();
+}
+function renderProfiles(){
+ const body=$('profilesBody');body.replaceChildren();
+ for(const p of profiles){
+  const active=p.id===activeProfile?.id;
+  const tr=row(body,[p.name,p.url,p.username,active?'当前连接':'未连接']);
+  const td=cell(tr,'');
+  const remove=actionButton('删除',()=>{
+   if(busy||!window.confirm('删除本地连接「'+p.name+'」？不会删除远端实例或磁盘历史数据，但该连接的历史记录将不再出现在控制台中。'))return;
+   task(async()=>{await call({action:'delete_profile',id:p.id,confirm:true});if(editingProfileId===p.id)clearProfileForm();invalidate();await loadProfiles();message('连接已删除')});
+  },'danger');
+  remove.disabled=active;remove.title=active?'请先切换到其他连接':'删除本地连接配置';
+  td.append(actionButton('修改',()=>editProfile(p)),remove);
+ }
+ if(!profiles.length)empty(body,'暂无保存的连接',5);
+}
+async function loadProfiles(preferred){
+ const r=await fetch('/api/info',{cache:'no-store'});if(!r.ok)throw Error('无法读取连接配置');
+ const d=await r.json();profiles=d.profiles;
+ if(activeProfile){const p=profiles.find(p=>p.id===activeProfile.id);if(p){activeProfile=p;$('connection').textContent='已连接 · '+p.name+' · '+p.url;}}
+ const sel=$('profileSelect'),old=preferred||sel.value;
+ sel.replaceChildren(...profiles.map(p=>new Option(p.name+' · '+p.url,p.id)));
+ sel.value=profiles.some(p=>p.id===old)?old:d.default_id;renderProfile();
+ $('version').textContent='V'+d.version;
+ if(editingProfileId&&!profiles.some(p=>p.id===editingProfileId))clearProfileForm();
+ renderProfiles();
+}
 function renderProfile(){const p=profiles.find(p=>p.id===$('profileSelect').value);if(p){$('target').value=p.url;$('username').value=p.username;$('password').value=''}}
 $('profileSelect').onchange=renderProfile;
 $('target').oninput=$('username').oninput=()=>{$('password').value=''};
-$('profileForm').onsubmit=e=>{e.preventDefault();task(async()=>{await call({action:'add_profile',name:$('profileName').value,url:$('profileUrl').value,username:$('profileUser').value});e.target.reset();await loadProfiles();message('连接已保存，退出后可切换')})};
+$('profileCancel').onclick=clearProfileForm;
+$('profileRefresh').onclick=()=>task(async()=>{clearProfileForm();await loadProfiles()});
+$('profileForm').onsubmit=e=>{e.preventDefault();task(async()=>{
+ const id=editingProfileId,fields={name:$('profileName').value,url:$('profileUrl').value,username:$('profileUser').value};
+ await call(id?{action:'update_profile',id,...fields}:{action:'add_profile',...fields});
+ clearProfileForm();await loadProfiles();message(id?'连接已修改':'连接已保存，退出后可切换');
+})};
 function dateText(n){return new Date(n*1000).toLocaleString()}
 function snapshotRef(value){if(!value)return null;const x=snapshotList.find(s=>s.id===value);if(!x)throw Error('快照不存在，请刷新');return {profile_id:x.profile_id,snapshot_id:x.id}}
 function selected(id){return Array.from($(id).selectedOptions,o=>o.value)}
