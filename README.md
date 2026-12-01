@@ -1,4 +1,4 @@
-# TenSunS CLI V4.2.1
+# TenSunS CLI V4.2.2
 
 Rust 重构版，通过 TenSunS Web API 批量管理自定义实例。运行无需 Bash、curl、jq 或 Python；Python 仅用于 CI 集成测试及打包。
 
@@ -80,11 +80,14 @@ XLSX 使用单工作表、同 CSV 六列，Tags/Meta 为 JSON 字符串；不接
 
 ## GitHub Actions
 
-main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.1。
+main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.2。
 
 ```bash
-git tag v4.2.1
-git push origin v4.2.1
+git tag v4.2.2
+git push origin v4.2.2
 ```
 
 首次 CI 结果以 Actions 为准；尚未在真实 TenSunS 环境联调。编译依赖、runner 可用性、实际系统兼容性需经 CI 和目标环境验证。
+
+## V4.2.2
+导入和同步按 ASCII 大小写不敏感的全局 ID 检查冲突，保留原始 ID；不同大小写不视为一致。发现 selfnode_exporter 时，写入预检和正式执行前比较原生自建主机 Meta 与 Catalog Meta 多重集合，不一致或查询失败则阻止整批写入（其他组也可能涉及全局 ID 冲突）。这不是原子锁；原生接口不返回 ID，无法证明所有 ID 完全可见。实例诊断只读。快照删除仅删除本地快照，不改变远端实例或历史任务报告。

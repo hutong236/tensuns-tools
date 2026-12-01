@@ -7,10 +7,10 @@ use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs::{File,OpenOptions}, io
 pub(crate) enum Status { Planned, Unchanged, Conflict }
 impl Status {pub(crate) fn as_str(self)->&'static str{match self{Self::Planned=>"planned",Self::Unchanged=>"unchanged",Self::Conflict=>"conflict"}}}
 pub(crate) fn plan<'a>(wanted:&'a [Instance], old:&[Instance])->Vec<(&'a Instance,Status,Vec<String>)> {
-    let mut index:HashMap<&str,Vec<&Instance>>=HashMap::new();
-    for r in old{index.entry(&r.id).or_default().push(r);}
+    let mut index:HashMap<String,Vec<&Instance>>=HashMap::new();
+    for r in old{index.entry(r.id.to_ascii_lowercase()).or_default().push(r);}
     wanted.iter().map(|r|{
-        let matches=index.get(r.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+        let matches=index.get(&r.id.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
         let status=match matches {[]=>Status::Planned,[existing] if *existing==r=>Status::Unchanged,_=>Status::Conflict};
         let groups=matches.iter().map(|x|x.name.clone()).collect::<BTreeSet<_>>().into_iter().collect();
         (r,status,groups)
@@ -27,6 +27,29 @@ pub fn snapshot(api:&Api,groups:&[String])->Result<Vec<Instance>> {
     for g in groups{let batch=api.instances(g)?;eprintln!("[INFO] Service: {g} ({} instances)",batch.len());rows.extend(batch);}
     Ok(rows)
 }
+// Compare Meta as a multiset: native API returns Meta only, not Service ID.
+pub fn selfnode_audit(api:&Api,old:&[Instance])->Result<serde_json::Value>{
+    let native=api.selfnodes().context("native selfnode query failed")?;
+    let catalog=old.iter().filter(|r|r.name.eq_ignore_ascii_case("selfnode_exporter")).collect::<Vec<_>>();
+    let mut a=BTreeMap::new();let mut b=BTreeMap::new();
+    for m in &native{*a.entry(m.clone()).or_insert(0usize)+=1;}
+    for r in &catalog{*b.entry(r.meta.clone()).or_insert(0usize)+=1;}
+    let mut native_only=Vec::new();let mut catalog_only=Vec::new();
+    for (m,n) in &a{let diff=n.saturating_sub(*b.get(m).unwrap_or(&0));if diff>0{native_only.push(json!({"meta":m,"count":diff}));}}
+    for (m,n) in &b{let diff=n.saturating_sub(*a.get(m).unwrap_or(&0));if diff>0{catalog_only.push(json!({"meta":m,"count":diff,"candidates":catalog.iter().filter(|r|&r.meta==m).collect::<Vec<_>>()}));}}
+    Ok(json!({"native_count":native.len(),"catalog_count":catalog.len(),"consistent":a==b,"native_only":native_only,"catalog_only":catalog_only}))
+}
+pub fn guard_selfnodes(api:&Api,old:&[Instance],wanted:&[Instance],groups:&[String])->Result<()>{
+    if groups.iter().any(|g|g.eq_ignore_ascii_case("selfnode_exporter"))||wanted.iter().any(|r|r.name.eq_ignore_ascii_case("selfnode_exporter")){
+        let audit=selfnode_audit(api,old)?;
+        ensure!(audit["consistent"]==json!(true),"selfnode Agent/Catalog mismatch; no writes: native={}, catalog={}. Run diagnostics.",audit["native_count"],audit["catalog_count"]);
+    }
+    Ok(())
+}
+pub fn write_catalog(api:&Api,wanted:&[Instance])->Result<Vec<Instance>>{
+    let groups=api.groups()?;let old=snapshot(api,&groups)?;
+    guard_selfnodes(api,&old,wanted,&groups)?;Ok(old)
+}
 fn record(file:&mut File,phase:&str,status:&str,r:&Instance,groups:Option<&[String]>)->Result<()> {
     let mut event=json!({"phase":phase,"status":status,"ID":r.id,"service":r.name});
     if let Some(g)=groups{event["existing_groups"]=json!(g);}
@@ -38,8 +61,7 @@ fn create_report(path:&Path)->Result<File> {
     o.open(path).with_context(||format!("create report {} (will not overwrite)",path.display()))
 }
 pub fn import(api:&Api,wanted:&[Instance],apply:bool,skip_conflicts:bool,report:Option<PathBuf>)->Result<i32>{
-    let groups=api.groups()?;
-    let old=snapshot(api,&groups).context("catalog query failed; no writes")?;
+    let old=write_catalog(api,wanted).context("catalog safety query failed; no writes")?;
     execute(api,wanted,&old,apply,skip_conflicts,report)
 }
 pub(crate) fn execute(api:&Api,wanted:&[Instance],old:&[Instance],apply:bool,skip_conflicts:bool,report:Option<PathBuf>)->Result<i32>{
@@ -93,5 +115,6 @@ mod tests{
     use super::*;
     fn row(id:String)->Instance{Instance{id,name:"snmp".into(),address:"10.0.0.1".into(),port:161,tags:vec![],meta:Default::default()}}
     #[test]fn large_catalog(){let old=(0..6001).map(|i|row(format!("id-{i}"))).collect::<Vec<_>>();let mut changed=old[1].clone();changed.name="other".into();let wanted=vec![old[0].clone(),changed,row("new".into())];let p=plan(&wanted,&old);assert_eq!(p.iter().map(|x|x.1).collect::<Vec<_>>(),vec![Status::Unchanged,Status::Conflict,Status::Planned]);}
+    #[test]fn case_collision(){let a=row("BIProtal".into());let mut b=row("biprotal".into());b.address="10.0.0.2".into();assert_eq!(plan(&[b],&[a])[0].1,Status::Conflict);}
     #[test]fn duplicate_existing_id(){let r=row("id".into());let wanted=[r.clone()];let p=plan(&wanted,&[r.clone(),r]);assert_eq!(p[0].1,Status::Conflict);}
 }

@@ -1,7 +1,7 @@
 use crate::model::Instance;
 use anyhow::{bail, ensure, Context, Result};
 use clap::ValueEnum;
-use std::{collections::{BTreeMap, HashSet}, fs::File, io::{BufRead, BufReader, Write}, path::Path};
+use std::{collections::BTreeMap, fs::File, io::{BufRead, BufReader, Write}, path::Path};
 use tempfile::NamedTempFile;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -57,8 +57,12 @@ pub(crate) fn read_from<R: BufRead>(file:R, format:Format)->Result<Vec<Instance>
 }
 pub(crate) fn validate_rows(mut rows:Vec<Instance>)->Result<Vec<Instance>> {
     ensure!(!rows.is_empty(),"no instances found");
-    let mut ids=HashSet::new();
-    for r in &mut rows {r.validate()?; r.canonicalize(); ensure!(ids.insert(r.id.clone()),"duplicate input ID: {}",r.id);}
+    let mut ids=std::collections::HashMap::<String,String>::new();
+    for r in &mut rows {r.validate()?; r.canonicalize();
+        if let Some(previous)=ids.insert(r.id.to_ascii_lowercase(),r.id.clone()){
+            anyhow::bail!("duplicate input ID (case-insensitive): {} / {}",previous,r.id);
+        }
+    }
     Ok(rows)
 }
 fn txt_line(r: &Instance) -> Result<String> {

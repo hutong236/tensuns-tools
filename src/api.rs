@@ -52,6 +52,10 @@ impl Api {
         let rows:Vec<Value>=serde_json::from_value(v["instances"].take()).context("invalid instances response")?;
         rows.into_iter().map(Instance::from_api).collect()
     }
+    pub fn selfnodes(&self)->Result<Vec<std::collections::BTreeMap<String,String>>>{
+        let mut v=send(self.get("/api/selfnode/service"),"selfnode service",true)?;
+        serde_json::from_value(v["all_list"].take()).context("invalid selfnode all_list")
+    }
     pub fn create(&self,row:&Instance)->Result<()> {
         send(self.client.post(format!("{}/api/consul/sid",self.base)).header(ACCEPT,"application/json").header(AUTHORIZATION,self.auth.clone()).json(&row.payload()?),"create",true)?;
         Ok(())

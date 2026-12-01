@@ -40,7 +40,7 @@ enum Action{
     AddProfile{name:String,url:String,username:String},
     Logout,
     Groups,
-    Instances{#[serde(default)]service:Option<String>,#[serde(default)]query:String,page:usize,page_size:usize},
+    Instances{#[serde(default)]service:Option<String>,#[serde(default)]query:String,#[serde(default)]port:Option<u16>,#[serde(default)]sort:Option<String>,#[serde(default)]desc:bool,page:usize,page_size:usize},
     Preview{format:String,content:String},
     Apply{ticket:String,confirm:bool,#[serde(default)]skip_conflicts:bool},
     Export{format:String,#[serde(default)]services:Vec<String>},
@@ -48,6 +48,8 @@ enum Action{
     SnapshotCreate{label:String,#[serde(default)]services:Vec<String>},
     Snapshots,
     SnapshotDownload{source:SnapshotRef},
+    SnapshotDelete{source:SnapshotRef,confirm:bool},
+    Audit,
     Compare{source:SnapshotRef,#[serde(default)]target:Option<SnapshotRef>,#[serde(default)]services:Vec<String>},
     SyncPreview{source:SnapshotRef,#[serde(default)]services:Vec<String>},
     Reports,
@@ -159,14 +161,20 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             }
             Ok(ok(json!({"groups":result})))
         },
-        Action::Instances{service,query,page,page_size}=>{
+        Action::Instances{service,query,port,sort,desc,page,page_size}=>{
             if page==0||![10,20,50,100].contains(&page_size)||query.len()>4096{return Err(bad("无效分页或搜索条件"));}
             let requested=service.into_iter().collect::<Vec<_>>();
             let groups=operations::select_groups(&s.api,&requested).map_err(upstream)?;
             let mut rows=operations::snapshot(&s.api,&groups).map_err(upstream)?;
             let q=query.trim().to_lowercase();
             if !q.is_empty(){rows.retain(|r|r.id.to_lowercase().contains(&q)||r.name.to_lowercase().contains(&q)||r.address.to_lowercase().contains(&q)||r.tags.iter().any(|x|x.to_lowercase().contains(&q))||r.meta.iter().any(|(k,v)|k.to_lowercase().contains(&q)||v.to_lowercase().contains(&q)));}
-            rows.sort_by(|a,b|(&a.name,&a.id).cmp(&(&b.name,&b.id)));
+            if let Some(port)=port{rows.retain(|r|r.port==port);}
+            let sort=sort.as_deref().unwrap_or("service");
+            if !["service","id","address","port"].contains(&sort){return Err(bad("无效排序字段"));}
+            rows.sort_by(|a,b|{
+                let order=match sort{"id"=>a.id.cmp(&b.id),"address"=>a.address.cmp(&b.address),"port"=>a.port.cmp(&b.port),_=>a.name.cmp(&b.name)}.then_with(||(&a.name,&a.id).cmp(&(&b.name,&b.id)));
+                if desc{order.reverse()}else{order}
+            });
             let total=rows.len();
             let start=page.saturating_sub(1).saturating_mul(page_size).min(total);
             let end=start.saturating_add(page_size).min(total);
@@ -176,14 +184,14 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             s.preview=None;
             let rows=if format=="xlsx"{let bytes=B64.decode(&content).map_err(|_|bad("无效 XLSX 数据"))?;crate::excel::read(&bytes)}else{formats::read_from(Cursor::new(content.as_bytes()),fmt(&format)?)}.map_err(|e|bad(format!("{e:#}")))?;
             if rows.len()>MAX_ROWS{return Err(bad("单批最多 10000 条实例"));}
-            let old=catalog(&s.api).map_err(upstream)?;
+            let old=operations::write_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
             preview_rows(s,rows,&old,None)
         },
         Action::Apply{ticket,confirm,skip_conflicts}=>{
             if !confirm{return Err(bad("必须明确确认执行"));}
             let p=s.preview.take().ok_or_else(||conflict("请先生成导入预览"))?;
             if p.ticket!=ticket||p.created.elapsed()>=Duration::from_secs(600){return Err(conflict("预览已失效，请重新预览"));}
-            let old=catalog(&s.api).map_err(upstream)?;
+            let old=operations::write_catalog(&s.api,&p.rows).map_err(|e|conflict(format!("{e:#}")))?;
             if signature(&p.rows,&old)!=p.signature{return Err(conflict("远端配置已变化，请重新预览"));}
             if !skip_conflicts&&p.signature.iter().any(|(status,_)|*status==Status::Conflict){return Err(conflict("存在冲突，未写入；请重新预览或显式跳过冲突"));}
             let id=Uuid::new_v4().to_string();
@@ -226,6 +234,21 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             let profiles=state.profiles.lock().map_err(internal)?.items.clone();
             Ok(ok(json!({"snapshots":snapshots::list(&state.report_dir,&profiles).map_err(internal)?})))
         },
+        Action::Audit=>{
+            let old=catalog(&s.api).map_err(upstream)?;
+            let mut ids=BTreeMap::<String,Vec<&Instance>>::new();
+            for r in &old{ids.entry(r.id.to_ascii_lowercase()).or_default().push(r);}
+            let collisions=ids.into_values().filter(|r|r.len()>1).collect::<Vec<_>>();
+            let selfnodes=match operations::selfnode_audit(&s.api,&old){Ok(v)=>v,Err(e)=>json!({"error":format!("{e:#}")})};
+            Ok(ok(json!({"collisions":collisions,"selfnodes":selfnodes})))
+        },
+        Action::SnapshotDelete{source,confirm}=>{
+            if !confirm{return Err(bad("必须确认删除本地快照"));}
+            let profiles=state.profiles.lock().map_err(internal)?.items.clone();
+            snapshots::delete(&state.report_dir,&profiles,&source).map_err(|e|bad(format!("{e:#}")))?;
+            if s.preview.as_ref().and_then(|p|p.source.as_ref()).is_some_and(|p|p.profile_id==source.profile_id&&p.snapshot_id==source.snapshot_id){s.preview=None;}
+            Ok(ok(json!({"deleted":true})))
+        },
         Action::SnapshotDownload{source}=>{
             let profiles=state.profiles.lock().map_err(internal)?.items.clone();
             let snap=snapshots::load(&state.report_dir,&profiles,&source).map_err(|e|bad(format!("{e:#}")))?;
@@ -251,7 +274,7 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             let (wanted,_)=snapshots::select(&snap,&services).map_err(|e|bad(format!("{e:#}")))?;
             let rows=formats::validate_rows(wanted).map_err(|e|bad(format!("{e:#}")))?;
             if rows.len()>MAX_ROWS{return Err(bad("同步单批最多 10000 条，请按服务组拆分"));}
-            let old=catalog(&s.api).map_err(upstream)?;
+            let old=operations::write_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
             preview_rows(s,rows,&old,Some(source))
         },
         Action::Template=>{let row=Instance{id:"switch-01".into(),name:"snmp_exporter".into(),address:"192.0.2.11".into(),port:161,tags:vec![],meta:BTreeMap::new()};let content=B64.encode(crate::excel::write(&[row]).map_err(internal)?);Ok(ok(json!({"filename":"instances.xlsx","content":content,"encoding":"base64"})))},

@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.2
+- Case-insensitive ID conflict checks, selfnode dual-source write guard and read-only diagnostics.
+- Improved instance, export, diff and report filters; local snapshot deletion with confirmation.
+
 ## 4.2.1
 - Editable Web login URL and username without startup flags; persist only authenticated new profiles without rebinding existing history.
 - Separate single-instance, batch import and sync modes; reset preview, confirmation and result on navigation.

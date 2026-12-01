@@ -140,6 +140,23 @@ with tempfile.TemporaryDirectory() as d:
   assert all(set(p)=={'id','name','url','username'} for p in persisted)
   call('logout')
   print('PASS editable login URL, failed-login non-persistence and profile identity isolation',flush=True)
+  token=call('login',username='admin',password='mock password')['session']
+  assert call('instances',service='bulk',port=9100,sort='id',desc=True,page=1,page_size=10)['total']==6001
+  assert call('instances',service='bulk',port=1,page=1,page_size=10)['total']==0
+  call('preview',400,format='txt',content='new|CaseID|192.0.2.1|9100||\nnew|caseid|192.0.2.2|9100||\n')
+  state['CaseID']=row('CaseID','new')
+  case=call('preview',format='txt',content='new|caseid|192.0.2.2|9100||\n')
+  assert case['counts']=={'conflict':1}
+  call('apply',409,ticket=case['ticket'],confirm=True)
+  del state['CaseID']
+  call('snapshot_delete',400,source={'profile_id':source_profile,'snapshot_id':full['id']},confirm=False)
+  temporary=call('snapshot_create',label='delete me',services=['new'])['snapshot']
+  ref={'profile_id':source_profile,'snapshot_id':temporary['id']}
+  assert call('snapshot_delete',source=ref,confirm=True)['deleted']
+  assert all(x['id']!=temporary['id'] for x in call('snapshots')['snapshots'])
+  call('snapshot_download',400,source=ref)
+  call('logout')
+  print('PASS instance filters, case conflict and local snapshot deletion',flush=True)
   if os.environ.get('TENSUNS_BROWSER_TEST')=='1':
    from playwright.sync_api import sync_playwright, expect
    with sync_playwright() as pw:
@@ -198,6 +215,18 @@ with tempfile.TemporaryDirectory() as d:
     page.locator('[data-view="import"]').click()
     expect(page.locator('#batchCard')).to_be_visible()
     expect(page.locator('#previewCard')).to_be_hidden()
+    page.locator('[data-view="export"]').click()
+    page.locator('#exportScope').select_option('selected')
+    expect(page.locator('#exportSummary')).to_contain_text('已选 0')
+    page.locator('#exportSearch').fill('other')
+    page.locator('#selectAll').click()
+    expect(page.locator('#exportSummary')).to_contain_text('已选 1')
+    page.locator('#exportSearch').fill('no-such-group')
+    expect(page.locator('#exportSummary')).to_contain_text('已选 1')
+    page.locator('[data-view="snapshots"]').click()
+    expect(page.locator('#snapshotSearch')).to_be_enabled(timeout=15000)
+    page.locator('#snapshotSearch').fill('no-such-snapshot')
+    expect(page.locator('#snapshotsBody')).to_contain_text('没有匹配快照')
     assert not errors,errors
     assert 'batch-ui' not in target_writes and 'single-ui' not in target_writes
     browser.close()

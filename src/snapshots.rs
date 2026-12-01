@@ -56,6 +56,21 @@ pub fn load(root:&Path,profiles:&[Profile],reference:&Ref)->Result<Snapshot>{
     ensure!(s.rows.iter().all(|r|s.meta.services.contains(&r.name)),"snapshot rows outside recorded service scope");
     Ok(s)
 }
+// Deleting a local snapshot never changes upstream or historical task reports.
+pub fn delete(root:&Path,profiles:&[Profile],reference:&Ref)->Result<()>{
+    let _=load(root,profiles,reference)?;
+    let dir=workspace::profile_dir(root,&reference.profile_id)?;
+    let meta=dir.join(meta_name(&reference.snapshot_id));let data=dir.join(data_name(&reference.snapshot_id));
+    for p in [&meta,&data]{ensure!(std::fs::symlink_metadata(p)?.file_type().is_file(),"snapshot is not a regular file");}
+    let tomb=dir.join(format!(".deleted-{}.meta.json",Uuid::new_v4()));
+    std::fs::rename(&meta,&tomb)?;
+    if let Err(e)=std::fs::remove_file(&data){
+        std::fs::rename(&tomb,&meta).context("snapshot deletion failed and metadata rollback failed")?;
+        return Err(e.into());
+    }
+    // The snapshot is already logically removed; a crash may leave a metadata tombstone.
+    let _=std::fs::remove_file(tomb);Ok(())
+}
 // None = full catalog; Some limits target-only rows but never hides global ID conflicts.
 pub fn select(source:&Snapshot,services:&[String])->Result<(Vec<Instance>,Option<BTreeSet<String>>)>{
     for g in services{ensure!(source.meta.services.contains(g),"source snapshot does not cover service {g}");}
@@ -67,19 +82,20 @@ pub struct Entry{#[serde(rename="ID")]pub id:String,pub status:String,pub change
 #[derive(Debug,Serialize)]
 pub struct Diff{pub counts:BTreeMap<String,usize>,pub entries:Vec<Entry>}
 pub fn compare(source:&[Instance],target:&[Instance],scope:Option<&BTreeSet<String>>)->Diff{
-    let mut src:BTreeMap<&str,Vec<&Instance>>=BTreeMap::new();let mut dst:BTreeMap<&str,Vec<&Instance>>=BTreeMap::new();
-    for r in source{src.entry(&r.id).or_default().push(r);}
-    for r in target{dst.entry(&r.id).or_default().push(r);}
-    let ids=src.keys().chain(dst.keys()).copied().collect::<BTreeSet<_>>();
+    let mut src:BTreeMap<String,Vec<&Instance>>=BTreeMap::new();let mut dst:BTreeMap<String,Vec<&Instance>>=BTreeMap::new();
+    for r in source{src.entry(r.id.to_ascii_lowercase()).or_default().push(r);}
+    for r in target{dst.entry(r.id.to_ascii_lowercase()).or_default().push(r);}
+    let ids=src.keys().chain(dst.keys()).cloned().collect::<BTreeSet<_>>();
     let mut counts=BTreeMap::new();let mut entries=Vec::new();
     for id in ids{
-        let a=src.get(id).map(Vec::as_slice).unwrap_or(&[]);let b=dst.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let a=src.get(&id).map(Vec::as_slice).unwrap_or(&[]);let b=dst.get(&id).map(Vec::as_slice).unwrap_or(&[]);
         if a.is_empty()&&scope.is_some_and(|s|!b.iter().any(|r|s.contains(&r.name))){continue;}
         let mut fields=Vec::new();
         let status=match (a,b){
             (a,b) if a.len()>1||b.len()>1=>"ambiguous",
             ([_],[])=>"missing_in_target",
             ([],[_])=>"target_only",
+            ([x],[y]) if x.id!=y.id=>{fields.push("ID".to_owned());"case_conflict"},
             ([x],[y])=>{
                 if x.name!=y.name{fields.push("name".to_owned());}if x.address!=y.address{fields.push("address".to_owned());}if x.port!=y.port{fields.push("port".to_owned());}
                 if x.tags!=y.tags{fields.push("tags".to_owned());}if x.meta!=y.meta{fields.push("meta".to_owned());}
@@ -87,7 +103,7 @@ pub fn compare(source:&[Instance],target:&[Instance],scope:Option<&BTreeSet<Stri
             },_=>unreachable!(),
         };
         *counts.entry(status.to_owned()).or_insert(0)+=1;
-        entries.push(Entry{id:id.into(),status:status.into(),changed_fields:fields,source:a.iter().map(|r|(**r).clone()).collect(),target:b.iter().map(|r|(**r).clone()).collect()});
+        entries.push(Entry{id:a.first().or_else(||b.first()).map(|r|r.id.clone()).unwrap_or(id),status:status.into(),changed_fields:fields,source:a.iter().map(|r|(**r).clone()).collect(),target:b.iter().map(|r|(**r).clone()).collect()});
     }
     Diff{counts,entries}
 }
