@@ -38,6 +38,8 @@ struct Shared{
 enum Action{
     Login{username:String,password:String,#[serde(default)]profile_id:Option<String>,#[serde(default)]url:Option<String>},
     AddProfile{name:String,url:String,username:String},
+    UpdateProfile{id:String,name:String,url:String,username:String},
+    DeleteProfile{id:String,confirm:bool},
     Logout,
     Groups,
     Instances{#[serde(default)]service:Option<String>,#[serde(default)]query:String,#[serde(default)]port:Option<u16>,#[serde(default)]sort:Option<String>,#[serde(default)]desc:bool,page:usize,page_size:usize},
@@ -159,6 +161,17 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
     let dir=workspace::profile_dir(&state.report_dir,&s.profile_id).map_err(internal)?;
     match action {
         Action::AddProfile{name,url,username}=>{let p=state.profiles.lock().map_err(internal)?.add(name,url,username).map_err(|e|bad(e.to_string()))?;Ok(ok(json!({"profile":p})))},
+        Action::UpdateProfile{id,name,url,username}=>{
+            let p=state.profiles.lock().map_err(internal)?.update(&id,name,url,username,&s.profile_id).map_err(|e|bad(e.to_string()))?;
+            Ok(ok(json!({"profile":p})))
+        },
+        Action::DeleteProfile{id,confirm}=>{
+            if !confirm{return Err(bad("必须确认删除连接"));}
+            state.profiles.lock().map_err(internal)?.delete(&id,&s.profile_id).map_err(|e|bad(e.to_string()))?;
+            // A preview may reference a snapshot belonging to the deleted profile.
+            s.preview=None;
+            Ok(ok(json!({"deleted":true})))
+        },
         Action::Groups=>{
             let mut result=Vec::new();
             for name in s.api.groups().map_err(upstream)?{
