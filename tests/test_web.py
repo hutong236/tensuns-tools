@@ -170,8 +170,32 @@ with tempfile.TemporaryDirectory() as d:
   assert call('snapshot_delete',source=ref,confirm=True)['deleted']
   assert all(x['id']!=temporary['id'] for x in call('snapshots')['snapshots'])
   call('snapshot_download',400,source=ref)
-  call('logout')
   print('PASS instance filters, case conflict and local snapshot deletion',flush=True)
+  # Connection CRUD is local, authenticated, and must not rebind historical IDs.
+  disposable=call('add_profile',name='disposable',url='https://example.invalid',username='admin')['profile']
+  fields=dict(id=disposable['id'],name='updated',url='https://updated.invalid/',username='operator')
+  req('/api/action',dict(action='update_profile',**fields),401,auth=False)
+  req('/api/action',dict(action='delete_profile',id=disposable['id'],confirm=True),401,auth=False)
+  call('update_profile',400,**dict(fields,url=target['url'],username=target['username']))
+  call('update_profile',400,**dict(fields,url='file:///tmp/invalid'))
+  updated=call('update_profile',**fields)['profile']
+  assert updated==dict(id=disposable['id'],name='updated',url='https://updated.invalid',username='operator')
+  persisted=json.loads((pathlib.Path(d)/'profiles.json').read_text(encoding='utf-8'))
+  assert updated in persisted
+  call('update_profile',400,id=source_profile,name='source',url='https://changed.invalid',username='admin')
+  call('update_profile',400,id=target['id'],name='target',url='https://changed.invalid',username='admin')
+  source_url=f'http://127.0.0.1:{up.server_port}'
+  assert call('update_profile',id=source_profile,name='source renamed',url=source_url,username='admin')['profile']['name']=='source renamed'
+  assert call('snapshot_download',source=source)['count']==3
+  call('delete_profile',400,id=source_profile,confirm=True)
+  call('delete_profile',400,id=disposable['id'],confirm=False)
+  assert call('delete_profile',id=disposable['id'],confirm=True)['deleted']
+  call('delete_profile',400,id=disposable['id'],confirm=True)
+  assert disposable['id'] not in {x['id'] for x in json.loads(req('/api/info')[0])['profiles']}
+  persisted=json.loads((pathlib.Path(d)/'profiles.json').read_text(encoding='utf-8'))
+  assert disposable['id'] not in {x['id'] for x in persisted}
+  call('logout')
+  print('PASS connection edit, duplicate protection, authorization, deletion and persistence',flush=True)
   if os.environ.get('TENSUNS_BROWSER_TEST')=='1':
    from playwright.sync_api import sync_playwright, expect
    with sync_playwright() as pw:
@@ -242,6 +266,33 @@ with tempfile.TemporaryDirectory() as d:
     expect(page.locator('#snapshotSearch')).to_be_enabled(timeout=15000)
     page.locator('#snapshotSearch').fill('no-such-snapshot')
     expect(page.locator('#snapshotsBody')).to_contain_text('没有匹配快照')
+    page.locator('[data-view="profiles"]').click()
+    expect(page.locator('#profileRefresh')).to_be_enabled(timeout=15000)
+    active_row=page.locator('#profilesBody tr').filter(has_text='当前连接')
+    expect(active_row.get_by_role('button',name='删除')).to_be_disabled()
+    active_row.get_by_role('button',name='修改').click()
+    expect(page.locator('#profileHeading')).to_have_text('修改连接')
+    expect(page.locator('#profileUrl')).not_to_be_editable()
+    page.locator('#profileCancel').click()
+    expect(page.locator('#profileHeading')).to_have_text('新增连接')
+    page.locator('#profileName').fill('ui disposable')
+    page.locator('#profileUrl').fill('https://ui.example.invalid')
+    page.locator('#profileSave').click()
+    item=page.locator('#profilesBody tr').filter(has_text='ui disposable')
+    expect(item).to_be_visible(timeout=15000)
+    item.get_by_role('button',name='修改').click()
+    expect(page.locator('#profileName')).to_have_value('ui disposable')
+    expect(page.locator('#profileUrl')).to_have_value('https://ui.example.invalid')
+    page.locator('#profileName').fill('ui renamed')
+    page.locator('#profileSave').click()
+    item=page.locator('#profilesBody tr').filter(has_text='ui renamed')
+    expect(item).to_be_visible(timeout=15000)
+    page.once('dialog',lambda dialog:dialog.dismiss())
+    item.get_by_role('button',name='删除').click()
+    expect(item).to_be_visible()
+    page.once('dialog',lambda dialog:dialog.accept())
+    item.get_by_role('button',name='删除').click()
+    expect(item).to_have_count(0,timeout=15000)
     assert not errors,errors
     assert 'batch-ui' not in target_writes and 'single-ui' not in target_writes
     browser.close()
