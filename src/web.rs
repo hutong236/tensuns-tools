@@ -62,7 +62,13 @@ fn signature(rows:&[Instance],old:&[Instance])->Vec<(Status,Vec<String>)>{
 fn preview_rows(s:&mut Session,rows:Vec<Instance>,old:&[Instance],source:Option<SnapshotRef>)->WebResult{
     if rows.is_empty()||rows.len()>MAX_ROWS{return Err(bad("单批必须为 1 至 10000 条实例"));}
     let sig=signature(&rows,old);let mut counts=BTreeMap::<&str,usize>::new();
-    let entries=rows.iter().zip(&sig).map(|(row,(status,groups))|{*counts.entry(status.as_str()).or_default()+=1;json!({"instance":row,"status":status.as_str(),"existing_groups":groups})}).collect::<Vec<_>>();
+    let mut index=BTreeMap::<String,Vec<&Instance>>::new();for r in old{index.entry(r.id.to_ascii_lowercase()).or_default().push(r);}
+    let entries=rows.iter().zip(&sig).map(|(row,(status,groups))|{
+        *counts.entry(status.as_str()).or_default()+=1;
+        let matches=index.get(&row.id.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
+        let reason=if *status==Status::Conflict {if matches.iter().any(|r|r.id!=row.id){"case_conflict"}else if matches.len()>1{"ambiguous"}else{"id_conflict"}}else{""};
+        json!({"instance":row,"status":status.as_str(),"existing_groups":groups,"reason":reason,"existing_ids":matches.iter().map(|r|&r.id).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>();
     let ticket=Uuid::new_v4().to_string();
     s.preview=Some(Preview{ticket:ticket.clone(),rows,signature:sig,created:Instant::now(),source:source.clone()});
     Ok(ok(json!({"ticket":ticket,"counts":counts,"entries":entries,"expires_in":600,"source":source})))

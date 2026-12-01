@@ -112,5 +112,6 @@ mod tests{
     use super::*;
     fn row(id:&str,group:&str)->Instance{Instance{id:id.into(),name:group.into(),address:"192.0.2.1".into(),port:161,tags:vec![],meta:Default::default()}}
     #[test]fn diff_cross_group(){let a=vec![row("same","a"),row("missing","a"),row("changed","a")];let b=vec![row("same","a"),row("changed","b"),row("extra","a"),row("unrelated","b")];let scope=BTreeSet::from(["a".into()]);let d=compare(&a,&b,Some(&scope));assert_eq!(d.entries.len(),4);assert_eq!(d.counts["changed"],1);assert_eq!(d.counts["missing_in_target"],1);assert_eq!(d.counts["target_only"],1);assert_eq!(d.counts["unchanged"],1);assert_eq!(d.entries.iter().find(|e|e.id=="changed").unwrap().changed_fields,vec!["name"]);}
+    #[test]fn case_conflict(){let d=compare(&[row("Case","a")],&[row("case","a")],None);assert_eq!(d.counts["case_conflict"],1);assert_eq!(d.entries[0].id,"Case");}
     #[test]fn ambiguous_ids(){let d=compare(&[row("same","a"),row("same","b")],&[row("same","a")],None);assert_eq!(d.counts["ambiguous"],1);}
 }
