@@ -94,7 +94,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')))
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -110,10 +110,18 @@ jobs:
           path: release-assets
           merge-multiple: true
       - name: Verify version and all packages
+        env:
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         shell: bash
         run: |
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
-          test "$GITHUB_REF_NAME" = "v$version"
+          tag="v$version"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            test "$HEAD_COMMIT_MESSAGE" = "release: $tag"
+          else
+            test "$GITHUB_REF_NAME" = "$tag"
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           cd release-assets
           test "$(find . -name '*.sha256' | wc -l)" -eq 5
           sha256sum -c *.sha256
@@ -122,4 +130,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --generate-notes --title "TenSunS CLI $GITHUB_REF_NAME"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            # Explicit release commit only; never force or overwrite an existing tag.
+            git tag "$RELEASE_TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+          gh release create "$RELEASE_TAG" release-assets/* --verify-tag --generate-notes --title "TenSunS CLI $RELEASE_TAG"
