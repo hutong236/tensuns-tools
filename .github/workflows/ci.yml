@@ -74,9 +74,26 @@ jobs:
         run: python tests/test_web.py target/${{ matrix.target }}/release/${{ matrix.binary }}
       - name: Install Chromium browser test dependencies
         if: matrix.arch == 'linux-amd64'
+        shell: bash
         run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium
+          retry() {
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 10))"; fi
+            done
+            return 1
+          }
+          retry python -m pip install playwright==1.65.2
+          retry python -m playwright install chromium
+          smoke() {
+            python -c 'from playwright.sync_api import sync_playwright; exec("with sync_playwright() as p:\n b = p.chromium.launch()\n b.close()")'
+          }
+          # Hosted Ubuntu runners already contain most Chromium libraries.
+          # Install OS dependencies only if the browser actually cannot launch.
+          if ! smoke; then
+            retry python -m playwright install-deps chromium
+            smoke
+          fi
       - name: Real browser regression tests
         if: matrix.arch == 'linux-amd64'
         env:
@@ -94,7 +111,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
   release:
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')))
+    if: >-
+      github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') ||
+      (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')))
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -132,7 +151,12 @@ jobs:
         run: |
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             # Explicit release commit only; never force or overwrite an existing tag.
-            git tag "$RELEASE_TAG" "$GITHUB_SHA"
-            git push origin "refs/tags/$RELEASE_TAG"
+            existing=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG" | cut -f1)
+            if [ -z "$existing" ]; then
+              git tag "$RELEASE_TAG" "$GITHUB_SHA"
+              git push origin "refs/tags/$RELEASE_TAG"
+            else
+              test "$existing" = "$GITHUB_SHA"
+            fi
           fi
           gh release create "$RELEASE_TAG" release-assets/* --verify-tag --generate-notes --title "TenSunS CLI $RELEASE_TAG"
