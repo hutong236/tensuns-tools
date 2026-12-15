@@ -14,7 +14,7 @@ async function call(action){const headers={'Content-Type':'application/json'};if
  const raw=await r.text();let d;try{d=JSON.parse(raw)}catch{d={error:raw.slice(0,300)||'响应不是 JSON'}}
  if(r.status===401&&action.action!=='login'){reset();throw Error('会话已失效，请重新登录')}
  if(!r.ok)throw Error('HTTP '+r.status+'：'+(d.error||'操作失败'));return d}
-function reset(){invalidate();clearProfileForm();auditResult=null;reportList=[];reportDetail=null;reportPage=reportRowPage=snapshotPage=1;$('auditCard').hidden=true;$('auditDetails').replaceChildren();$('reportDetail').hidden=true;$('reportDetailBody').replaceChildren();for(const id of ['portFilter','reportQuery','reportFilter','reportRowQuery','snapshotSearch','snapshotScope','diffQuery','diffField','exportSearch'])$(id).value='';$('exportScope').value='all';$('exportPicker').hidden=true;currentView='instances';importMode='batch';session='';activeProfile=null;snapshotList=[];diffResult=null;$('diffResult').hidden=true;['snapshotsBody','diffBody','diffCounts','sourceSnapshot','targetSnapshot','snapshotGroups','diffGroups'].forEach(id=>$(id).replaceChildren());groups=[];page=1;total=0;preview=null;lastReport='';$('workspace').hidden=true;$('login').hidden=false;$('logout').hidden=true;$('connection').textContent='未连接';$('password').value='';$('importText').value='';$('importFile').value='';$('query').value='';$('singleName').value='';$('singleId').value='';$('singleAddress').value='';$('singleTags').value='[]';$('singleMeta').value='{}';['instancesBody','previewBody','reportsBody','exportGroups','group'].forEach(id=>$(id).replaceChildren());$('previewCard').hidden=true;$('resultCard').hidden=true;$('singleCard').hidden=true;$('batchCard').hidden=false;$('groupCount').textContent='—';$('instanceCount').textContent='—';$('matchCount').textContent='—'}
+function reset(){clearVmagent();$('vmagentUrl').value='';invalidate();clearProfileForm();auditResult=null;reportList=[];reportDetail=null;reportPage=reportRowPage=snapshotPage=1;$('auditCard').hidden=true;$('auditDetails').replaceChildren();$('reportDetail').hidden=true;$('reportDetailBody').replaceChildren();for(const id of ['portFilter','reportQuery','reportFilter','reportRowQuery','snapshotSearch','snapshotScope','diffQuery','diffField','exportSearch'])$(id).value='';$('exportScope').value='all';$('exportPicker').hidden=true;currentView='instances';importMode='batch';session='';activeProfile=null;snapshotList=[];diffResult=null;$('diffResult').hidden=true;['snapshotsBody','diffBody','diffCounts','sourceSnapshot','targetSnapshot','snapshotGroups','diffGroups'].forEach(id=>$(id).replaceChildren());groups=[];page=1;total=0;preview=null;lastReport='';$('workspace').hidden=true;$('login').hidden=false;$('logout').hidden=true;$('connection').textContent='未连接';$('password').value='';$('importText').value='';$('importFile').value='';$('query').value='';$('singleName').value='';$('singleId').value='';$('singleAddress').value='';$('singleTags').value='[]';$('singleMeta').value='{}';['instancesBody','previewBody','reportsBody','exportGroups','group'].forEach(id=>$(id).replaceChildren());$('previewCard').hidden=true;$('resultCard').hidden=true;$('singleCard').hidden=true;$('batchCard').hidden=false;$('groupCount').textContent='—';$('instanceCount').textContent='—';$('matchCount').textContent='—'}
 function show(view,mode='batch'){
  // Every import entry starts a new UI flow. No stale preview, confirmation or result
  // can carry from single-instance, batch or cross-environment sync to another flow.
@@ -234,3 +234,43 @@ $('diffForm').onsubmit=e=>{e.preventDefault();task(async()=>{const source=snapsh
 $('diffFilter').onchange=$('diffField').onchange=$('diffSize').onchange=$('diffQuery').oninput=()=>{diffPage=1;renderDiff()};$('downloadFilteredDiff').onclick=()=>{if(diffResult){const entries=filteredDiff(),counts={};for(const e of entries)counts[e.status]=(counts[e.status]||0)+1;download('tensuns-diff-filtered.json',JSON.stringify({counts,entries},null,2))}};$('diffPrev').onclick=()=>{if(diffPage>1)diffPage--;renderDiff()};$('diffNext').onclick=()=>{diffPage++;renderDiff()};$('downloadDiff').onclick=()=>{if(diffResult)download('tensuns-diff.json',JSON.stringify(diffResult,null,2))};
 $('syncPreview').onclick=()=>task(async()=>{if($('targetSnapshot').value)throw Error('新增同步仅能写入当前连接，比较目标请选择当前连接');const source=snapshotRef($('sourceSnapshot').value);if(!source)throw Error('请选择来源快照');const label=snapshotTitle(snapshotList.find(s=>s.id===source.snapshot_id));invalidate();$('resultCard').hidden=true;const d=await call({action:'sync_preview',source,services:selected('diffGroups')});show('import','sync');showPreview(d,'来源：'+label+' → 当前目标：'+activeProfile.name+' ('+activeProfile.url+')')});
 loadProfiles().catch(e=>{message(e.message,true);$('target').placeholder='请输入 TenSunS Web URL'});
+
+let vmagentResult=null,vmagentPage=1;
+function clearVmagent(){
+ vmagentResult=null;vmagentPage=1;$('vmagentResult').hidden=true;$('vmagentError').hidden=true;
+ $('vmagentErrorText').textContent='';$('vmagentList').value='';$('vmagentBody').replaceChildren();
+ $('vmagentQuery').value='';$('vmagentJob').replaceChildren();$('vmagentSummary').textContent='';
+}
+function filteredVmagent(){
+ const q=$('vmagentQuery').value,job=$('vmagentJob').value;
+ return (vmagentResult?.rows||[]).filter(r=>(!job||r.job===job)&&contains(r,q));
+}
+function renderVmagent(){
+ if(!vmagentResult)return;
+ const items=filteredVmagent(),p=localPage(items,vmagentPage,Number($('vmagentSize').value));vmagentPage=p.p;
+ const body=$('vmagentBody');body.replaceChildren();
+ for(const r of p.rows){const tr=row(body,[r.instance||'（缺少 instance）',r.job||'—']);cell(tr,r.health,'status-conflict');for(const v of [r.last_error,r.scrape_url,r.last_scrape])cell(tr,v||'—');}
+ if(!p.rows.length)empty(body,vmagentResult.failed?'没有匹配的异常记录':'当前未发现采集失败的 Target',6);
+ $('vmagentPage').textContent='匹配 '+p.total+' / '+vmagentResult.failed+' 条 · '+p.p+' / '+p.pages;
+ setPager('vmagentPrev',p.p<=1);setPager('vmagentNext',p.p>=p.pages);
+ const ids=[...new Set(items.map(r=>r.instance).filter(x=>x.trim()))].sort();
+ $('vmagentList').value=ids.join('\n');
+ $('vmagentListCount').textContent=ids.length+' 个 instance（包含全部匹配页，不受分页限制）';
+ setPager('vmagentCopy',!ids.length);setPager('vmagentTxt',!ids.length);
+}
+$('vmagentUrl').oninput=clearVmagent;
+$('vmagentForm').onsubmit=e=>{e.preventDefault();task(async()=>{
+ clearVmagent();
+ try{
+  const d=await call({action:'vmagent_targets',url:$('vmagentUrl').value.trim()});vmagentResult=d;
+  $('vmagentTotal').textContent=d.total.toLocaleString();$('vmagentFailed').textContent=d.failed.toLocaleString();$('vmagentUnique').textContent=d.unique_instances.toLocaleString();
+  $('vmagentSummary').textContent='查询时间：'+new Date().toLocaleString()+' · 缺少 instance 的异常 Target '+d.missing_instance+' 条 · 非 UP/DOWN 状态 '+d.unknown_health+' 条。缺少标签的记录保留在明细，不进入 instance 清单。';
+  $('vmagentJob').replaceChildren(new Option('全部 Job',''),...[...new Set(d.rows.map(r=>r.job).filter(Boolean))].sort().map(j=>new Option(j,j)));
+  $('vmagentResult').hidden=false;renderVmagent();
+ }catch(e){if(session){$('vmagentErrorText').textContent=e.message;$('vmagentError').hidden=false;}throw e}
+})};
+$('vmagentQuery').oninput=$('vmagentJob').onchange=$('vmagentSize').onchange=()=>{vmagentPage=1;renderVmagent()};
+$('vmagentPrev').onclick=()=>{vmagentPage--;renderVmagent()};$('vmagentNext').onclick=()=>{vmagentPage++;renderVmagent()};
+$('vmagentCopy').onclick=async()=>{const value=$('vmagentList').value;if(!value)return;try{await navigator.clipboard.writeText(value);message('已复制筛选后的去重 instance 清单')}catch{$('vmagentList').focus();$('vmagentList').select();message('无法自动复制，已选中清单，请使用 Ctrl/Cmd+C')}};
+$('vmagentTxt').onclick=()=>{const value=$('vmagentList').value;if(value)download('vmagent-failed-instances.txt',value+'\n')};
+$('vmagentJson').onclick=()=>{if(vmagentResult)download('vmagent-failed-targets.json',JSON.stringify(vmagentResult,null,2))};

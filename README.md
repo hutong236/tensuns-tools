@@ -114,3 +114,10 @@ git push origin v4.2.6
 
 ## V4.2.2
 导入和同步按 ASCII 大小写不敏感的全局 ID 检查冲突，保留原始 ID；不同大小写不视为一致。发现 selfnode_exporter 时，写入预检和正式执行前比较原生自建主机 Meta 与 Catalog Meta 多重集合，不一致或查询失败则阻止整批写入（其他组也可能涉及全局 ID 冲突）。这不是原子锁；原生接口不返回 ID，无法证明所有 ID 完全可见。实例诊断只读。快照删除仅删除本地快照，不改变远端实例或历史任务报告。
+
+
+## vmagent 异常实例（开发版）
+
+登录 Web 控制台后进入「vmagent 异常实例」，填写 vmagent 根 URL、/targets 或 /api/v1/targets 地址并查询。工具通过后端只读 GET 获取 activeTargets，筛选 health 为 down 或 lastError 非空的记录，保留 job、instance、health、错误原因、采集地址和时间。Dropped Targets 不参与统计。未知状态单独统计；无 instance 标签的异常保留在明细，不进入清单。同一 instance 的多个异常 Target 保留各自行，清单按原始标签值精确去重；支持搜索、Job 筛选、分页、复制、TXT 下载（全部筛选结果而非当前页）、完整异常 JSON 下载。查询错误不会作为零异常显示，旧结果在重新查询、编辑地址或登出时清除。
+
+当前仅查询单个无需额外认证的 HTTP(S) 地址，不保存 vmagent 地址或结果，不转发 TenSunS 凭据；禁止 URL 内嵌凭据、重定向，默认验证 TLS 证书，响应大小上限 32 MiB，超时最多 60 秒。由运行 tensuns 的主机访问 vmagent（需网络可达）；不会写入 TenSunS 或 vmagent，不提供后台巡检。

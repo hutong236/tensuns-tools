@@ -42,6 +42,7 @@ enum Action{
     DeleteProfile{id:String,confirm:bool},
     Logout,
     Groups,
+    VmagentTargets{url:String},
     Instances{#[serde(default)]service:Option<String>,#[serde(default)]query:String,#[serde(default)]port:Option<u16>,#[serde(default)]sort:Option<String>,#[serde(default)]desc:bool,page:usize,page_size:usize},
     Preview{format:String,content:String},
     RecheckPreview{ticket:String},
@@ -186,6 +187,11 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             // A preview may reference a snapshot belonging to the deleted profile.
             s.preview=None;
             Ok(ok(json!({"deleted":true})))
+        },
+        Action::VmagentTargets{url}=>{
+            let url=crate::vmagent::endpoint(&url).map_err(|e|bad(format!("{e:#}")))?;
+            let result=crate::vmagent::fetch(url,state.timeout).map_err(upstream)?;
+            Ok(ok(result))
         },
         Action::Groups=>{
             let mut result=Vec::new();

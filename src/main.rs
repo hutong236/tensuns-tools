@@ -3,6 +3,7 @@ mod formats;
 mod model;
 mod operations;
 mod web;
+mod vmagent;
 mod excel;
 mod workspace;
 mod snapshots;
