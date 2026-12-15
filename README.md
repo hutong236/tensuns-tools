@@ -1,4 +1,4 @@
-# TenSunS CLI V4.2.4
+# TenSunS CLI V4.2.5
 
 Rust 重构版，通过 TenSunS Web API 批量管理自定义实例。运行无需 Bash、curl、jq 或 Python；Python 仅用于 CI 集成测试及打包。
 
@@ -87,16 +87,16 @@ XLSX 使用单工作表、同 CSV 六列，Tags/Meta 为 JSON 字符串；不接
 
 ## GitHub Actions
 
-main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.4。
+main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.5。
 
 ```bash
-git tag v4.2.4
-git push origin v4.2.4
+git tag v4.2.5
+git push origin v4.2.5
 ```
 
 首次 CI 结果以 Actions 为准；尚未在真实 TenSunS 环境联调。编译依赖、runner 可用性、实际系统兼容性需经 CI 和目标环境验证。
 
-## 开发版：导入预览交互优化
+## V4.2.5：导入预览交互优化
 
 批量导入、单条新增及同步预览共用状态、导入服务组、冲突原因筛选和全文搜索；有冲突时默认显示冲突记录，点击统计卡片可快速切换。支持自定义分页大小、直接跳页及下载筛选结果 JSON。筛选只影响查看与下载，不改变整批执行范围或冲突保护。
 
