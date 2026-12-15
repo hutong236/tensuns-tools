@@ -1,4 +1,4 @@
-# TenSunS CLI V4.2.5
+# TenSunS CLI V4.2.6
 
 Rust 重构版，通过 TenSunS Web API 批量管理自定义实例。运行无需 Bash、curl、jq 或 Python；Python 仅用于 CI 集成测试及打包。
 
@@ -87,16 +87,16 @@ XLSX 使用单工作表、同 CSV 六列，Tags/Meta 为 JSON 字符串；不接
 
 ## GitHub Actions
 
-main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.5。
+main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.6。
 
 ```bash
-git tag v4.2.5
-git push origin v4.2.5
+git tag v4.2.6
+git push origin v4.2.6
 ```
 
 首次 CI 结果以 Actions 为准；尚未在真实 TenSunS 环境联调。编译依赖、runner 可用性、实际系统兼容性需经 CI 和目标环境验证。
 
-## 开发版：导入一致性告警
+## V4.2.6：导入一致性告警
 
 导入计划顶部常驻红色告警，显示 Agent/Catalog 数量与双向独有记录数、原始原因、只读诊断与下载入口。重新检查使用当前有效预览的原始数据生成新计划和凭证，清除确认与跳过冲突选项，不写入远端。持续异常仍禁止执行；筛选与翻页不隐藏告警。导入操作失败在页面保留详情。
 
