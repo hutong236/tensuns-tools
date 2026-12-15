@@ -39,10 +39,18 @@ pub fn selfnode_audit(api:&Api,old:&[Instance])->Result<serde_json::Value>{
     for (m,n) in &b{let diff=n.saturating_sub(*a.get(m).unwrap_or(&0));if diff>0{catalog_only.push(json!({"meta":m,"count":diff,"candidates":catalog.iter().filter(|r|&r.meta==m).collect::<Vec<_>>()}));}}
     Ok(json!({"native_count":native.len(),"catalog_count":catalog.len(),"consistent":a==b,"native_only":native_only,"catalog_only":catalog_only}))
 }
-pub fn guard_selfnodes(api:&Api,old:&[Instance],wanted:&[Instance],groups:&[String])->Result<()>{
+pub fn check_selfnodes(api:&Api,old:&[Instance],wanted:&[Instance],groups:&[String])->Result<Option<serde_json::Value>>{
     if groups.iter().any(|g|g.eq_ignore_ascii_case("selfnode_exporter"))||wanted.iter().any(|r|r.name.eq_ignore_ascii_case("selfnode_exporter")){
-        let audit=selfnode_audit(api,old)?;
-        ensure!(audit["consistent"]==json!(true),"selfnode Agent/Catalog mismatch; no writes: native={}, catalog={}. Run diagnostics.",audit["native_count"],audit["catalog_count"]);
+        return Ok(Some(selfnode_audit(api,old)?));
+    }
+    Ok(None)
+}
+pub fn selfnode_mismatch(audit:&serde_json::Value)->String{
+    format!("selfnode Agent/Catalog mismatch; no writes: native={}, catalog={}. Run diagnostics.",audit["native_count"],audit["catalog_count"])
+}
+pub fn guard_selfnodes(api:&Api,old:&[Instance],wanted:&[Instance],groups:&[String])->Result<()>{
+    if let Some(audit)=check_selfnodes(api,old,wanted,groups)?{
+        ensure!(audit["consistent"]==json!(true),"{}",selfnode_mismatch(&audit));
     }
     Ok(())
 }

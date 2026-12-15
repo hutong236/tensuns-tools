@@ -12,6 +12,7 @@ target_state={'first':dict(row('first','other'),port=161),'extra':row('extra','n
 target_writes=[]
 fail_id=None
 native_extra=[]
+target_native_extra=[]
 native_transient=[]
 class Upstream(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
@@ -22,7 +23,7 @@ class Upstream(BaseHTTPRequestHandler):
   if self.headers.get('Authorization')!='Bearer mock':return self.send({'code':50000})
   u=urlparse(self.path);is_target=u.path.startswith('/target/');catalog=target_state if is_target else state;path=u.path.removeprefix('/target')
   if path=='/api/consul/services_name':return self.send({'code':20000,'services_name':sorted({r['name'] for r in catalog.values()})})
-  if path=='/api/selfnode/service':return self.send({'code':20000,'all_list':[r['meta'] for r in catalog.values() if r['name']=='selfnode_exporter']+(native_extra+(native_transient.pop(0) if native_transient else []) if not is_target else [])})
+  if path=='/api/selfnode/service':return self.send({'code':20000,'all_list':[r['meta'] for r in catalog.values() if r['name']=='selfnode_exporter']+(native_extra+(native_transient.pop(0) if native_transient else []) if not is_target else target_native_extra)})
   if path=='/api/consul/instances':
    g=parse_qs(u.query)['service_name'][0]
    return self.send({'code':20000,'instances':[dict(r,tags=r['tags'] or '无',meta=[r['meta']] if r['meta'] else '无') for r in catalog.values() if r['name']==g]})
@@ -159,9 +160,17 @@ with tempfile.TemporaryDirectory() as d:
   count=len(writes)
   blocked=call('preview',format='txt',content='new|safe-new|192.0.2.3|9100||\n')
   assert blocked['counts']=={'planned':1} and 'native=2, catalog=1' in blocked['write_blocked']
-  call('apply',409,ticket=blocked['ticket'],confirm=True,skip_conflicts=True)
+  assert blocked['consistency']==dict(status='mismatch',native_count=2,catalog_count=1,native_only_count=1,catalog_only_count=0)
+  call('recheck_preview',409,ticket='invalid')
+  again=call('recheck_preview',ticket=blocked['ticket'])
+  assert again['write_blocked'] and again['ticket']!=blocked['ticket'] and again['entries']==blocked['entries']
+  call('apply',409,ticket=again['ticket'],confirm=True,skip_conflicts=True)
   assert len(writes)==count
+  blocked=call('preview',format='txt',content='new|safe-new|192.0.2.3|9100||\n')
   native_extra.clear()
+  refreshed=call('recheck_preview',ticket=blocked['ticket'])
+  assert refreshed['write_blocked'] is None and refreshed['consistency']['status']=='consistent' and refreshed['ticket']!=blocked['ticket']
+  assert len(writes)==count
   audit=call('audit')['selfnodes'];assert audit['consistent']
   plan=call('preview',format='txt',content='new|safe-new|192.0.2.3|9100||\n')
   native_extra.append(dict(node['meta'],name='biprotal'))
@@ -228,11 +237,30 @@ with tempfile.TemporaryDirectory() as d:
     # Use the actual remote fixture for a guaranteed unchanged entry.
     planned=[row('batch-ui','new')]+[row(f'ui-planned-{i}','new') for i in range(54)]
     entries=planned+[dict(row('first','new'),address='192.0.2.2'),dict(row('extra','other'),address='192.0.2.3'),target_state['second']]
+    target_state[node['ID']]=node
+    target_native_extra.append(dict(node['meta'],name='different'))
     page.locator('#importFormat').select_option('json')
     page.locator('#importText').fill(json.dumps(entries))
     page.locator('#importForm button[type=submit]').click()
     expect(page.locator('#previewCard')).to_be_visible()
     expect(page.locator('#confirm')).to_be_enabled()
+    expect(page.locator('#previewWarning')).to_be_visible()
+    expect(page.locator('#previewNativeCount')).to_have_text('2')
+    expect(page.locator('#previewCatalogCount')).to_have_text('1')
+    page.locator('#confirm').check()
+    page.locator('#skip').check()
+    expect(page.locator('#apply')).to_be_disabled()
+    page.locator('#previewQuery').fill('NO-MATCH')
+    expect(page.locator('#previewWarning')).to_be_visible()
+    page.locator('#previewAudit').click()
+    expect(page.locator('#previewAuditPanel')).to_be_visible()
+    expect(page.locator('#previewAuditSummary')).to_contain_text('Agent 2 / Catalog 1')
+    target_native_extra.clear()
+    page.locator('#previewRecheck').click()
+    expect(page.locator('#previewWarning')).to_be_hidden()
+    expect(page.locator('#confirm')).not_to_be_checked()
+    expect(page.locator('#skip')).not_to_be_checked()
+    del target_state[node['ID']]
     expect(page.locator('#previewFilter')).to_have_value('conflict')
     expect(page.locator('#previewBody tr')).to_have_count(2)
     expect(page.locator('#previewBody')).to_contain_text('first')

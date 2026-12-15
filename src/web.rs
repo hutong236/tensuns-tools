@@ -44,6 +44,7 @@ enum Action{
     Groups,
     Instances{#[serde(default)]service:Option<String>,#[serde(default)]query:String,#[serde(default)]port:Option<u16>,#[serde(default)]sort:Option<String>,#[serde(default)]desc:bool,page:usize,page_size:usize},
     Preview{format:String,content:String},
+    RecheckPreview{ticket:String},
     Apply{ticket:String,confirm:bool,#[serde(default)]skip_conflicts:bool},
     Export{format:String,#[serde(default)]services:Vec<String>},
     Template,
@@ -61,7 +62,7 @@ fn fmt(s:&str)->std::result::Result<Format,WebError>{match s{"txt"=>Ok(Format::T
 fn signature(rows:&[Instance],old:&[Instance])->Vec<(Status,Vec<String>)>{
     operations::plan(rows,old).into_iter().map(|(_,s,g)|(s,g)).collect()
 }
-fn preview_rows(s:&mut Session,rows:Vec<Instance>,old:&[Instance],source:Option<SnapshotRef>,write_blocked:Option<String>)->WebResult{
+fn preview_rows(s:&mut Session,rows:Vec<Instance>,old:&[Instance],source:Option<SnapshotRef>,write_blocked:Option<String>,consistency:Value)->WebResult{
     if rows.is_empty()||rows.len()>MAX_ROWS{return Err(bad("单批必须为 1 至 10000 条实例"));}
     let sig=signature(&rows,old);let mut counts=BTreeMap::<&str,usize>::new();
     let mut index=BTreeMap::<String,Vec<&Instance>>::new();for r in old{index.entry(r.id.to_ascii_lowercase()).or_default().push(r);}
@@ -73,13 +74,22 @@ fn preview_rows(s:&mut Session,rows:Vec<Instance>,old:&[Instance],source:Option<
     }).collect::<Vec<_>>();
     let ticket=Uuid::new_v4().to_string();
     s.preview=Some(Preview{ticket:ticket.clone(),rows,signature:sig,created:Instant::now(),source:source.clone()});
-    Ok(ok(json!({"ticket":ticket,"counts":counts,"entries":entries,"expires_in":600,"source":source,"write_blocked":write_blocked})))
+    Ok(ok(json!({"ticket":ticket,"counts":counts,"entries":entries,"expires_in":600,"source":source,"write_blocked":write_blocked,"consistency":consistency})))
 }
 fn catalog(api:&Api)->Result<Vec<Instance>>{operations::snapshot(api,&api.groups()?)}
-fn preview_catalog(api:&Api,wanted:&[Instance])->Result<(Vec<Instance>,Option<String>)>{
+fn preview_catalog(api:&Api,wanted:&[Instance])->Result<(Vec<Instance>,Option<String>,Value)>{
     let groups=api.groups()?;let old=operations::snapshot(api,&groups)?;
-    let write_blocked=operations::guard_selfnodes(api,&old,wanted,&groups).err().map(|e|format!("{e:#}"));
-    Ok((old,write_blocked))
+    let (write_blocked,consistency)=match operations::check_selfnodes(api,&old,wanted,&groups){
+        Ok(Some(audit))=>{
+            let consistent=audit["consistent"]==json!(true);
+            let reason=if consistent{None}else{Some(operations::selfnode_mismatch(&audit))};
+            let count=|key:&str|audit[key].as_array().map(|a|a.iter().filter_map(|r|r["count"].as_u64()).sum::<u64>()).unwrap_or(0);
+            (reason,json!({"status":if consistent{"consistent"}else{"mismatch"},"native_count":audit["native_count"],"catalog_count":audit["catalog_count"],"native_only_count":count("native_only"),"catalog_only_count":count("catalog_only")}))
+        },
+        Ok(None)=>(None,json!({"status":"not_applicable"})),
+        Err(e)=>(Some(format!("{e:#}")),json!({"status":"query_failed"})),
+    };
+    Ok((old,write_blocked,consistency))
 }
 fn report_path(dir:&Path,id:&str)->PathBuf{dir.join(format!("import-{id}.jsonl"))}
 
@@ -208,8 +218,17 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             s.preview=None;
             let rows=if format=="xlsx"{let bytes=B64.decode(&content).map_err(|_|bad("无效 XLSX 数据"))?;crate::excel::read(&bytes)}else{formats::read_from(Cursor::new(content.as_bytes()),fmt(&format)?)}.map_err(|e|bad(format!("{e:#}")))?;
             if rows.len()>MAX_ROWS{return Err(bad("单批最多 10000 条实例"));}
-            let (old,write_blocked)=preview_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
-            preview_rows(s,rows,&old,None,write_blocked)
+            let (old,write_blocked,consistency)=preview_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
+            preview_rows(s,rows,&old,None,write_blocked,consistency)
+        },
+        Action::RecheckPreview{ticket}=>{
+            let p=s.preview.as_ref().ok_or_else(||conflict("请先生成导入预览"))?;
+            if p.ticket!=ticket||p.created.elapsed()>=Duration::from_secs(600){return Err(conflict("预览已失效，请重新生成导入预览"));}
+            let rows=p.rows.clone();let source=p.source.clone();
+            // Invalidate the previous ticket before a new read. A failed read must not leave a usable stale plan.
+            s.preview=None;
+            let (old,write_blocked,consistency)=preview_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
+            preview_rows(s,rows,&old,source,write_blocked,consistency)
         },
         Action::Apply{ticket,confirm,skip_conflicts}=>{
             if !confirm{return Err(bad("必须明确确认执行"));}
@@ -298,8 +317,8 @@ fn dispatch(state:&Shared,key:&str,action:Action)->WebResult{
             let (wanted,_)=snapshots::select(&snap,&services).map_err(|e|bad(format!("{e:#}")))?;
             let rows=formats::validate_rows(wanted).map_err(|e|bad(format!("{e:#}")))?;
             if rows.len()>MAX_ROWS{return Err(bad("同步单批最多 10000 条，请按服务组拆分"));}
-            let (old,write_blocked)=preview_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
-            preview_rows(s,rows,&old,Some(source),write_blocked)
+            let (old,write_blocked,consistency)=preview_catalog(&s.api,&rows).map_err(|e|conflict(format!("{e:#}")))?;
+            preview_rows(s,rows,&old,Some(source),write_blocked,consistency)
         },
         Action::Template=>{let row=Instance{id:"switch-01".into(),name:"snmp_exporter".into(),address:"192.0.2.11".into(),port:161,tags:vec![],meta:BTreeMap::new()};let content=B64.encode(crate::excel::write(&[row]).map_err(internal)?);Ok(ok(json!({"filename":"instances.xlsx","content":content,"encoding":"base64"})))},
         Action::Reports=>{
