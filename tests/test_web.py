@@ -14,12 +14,18 @@ fail_id=None
 native_extra=[]
 target_native_extra=[]
 native_transient=[]
+vmagent_targets=[dict(labels=dict(job='node_exporter',instance=f'host-{i:02d}:9100'),health='down',lastError='timeout',scrapeUrl=f'http://host-{i:02d}:9100/metrics',lastScrape='2026-01-01T00:00:00Z') for i in range(25)]
+vmagent_targets += [dict(vmagent_targets[0],scrapeUrl='http://host-00:9100/other'),dict(vmagent_targets[0],labels=dict(job='snmp_exporter',instance='host-00:9100')),dict(labels={},health='down',lastError='missing'),dict(labels=dict(job='node_exporter',instance='healthy'),health='up')]
 class Upstream(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
  def send(self,d,s=200):
   b=json.dumps(d,ensure_ascii=False).encode();self.send_response(s);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
   if self.headers.get('Content-Type'):return self.send({'error':'unexpected Content-Type'},400)
+  if urlparse(self.path).path=='/api/v1/targets':
+   assert not self.headers.get('Authorization')
+   assert parse_qs(urlparse(self.path).query)=={'state':['active']}
+   return self.send({'status':'success','data':{'activeTargets':vmagent_targets,'droppedTargets':[]}})
   if self.headers.get('Authorization')!='Bearer mock':return self.send({'code':50000})
   u=urlparse(self.path);is_target=u.path.startswith('/target/');catalog=target_state if is_target else state;path=u.path.removeprefix('/target')
   if path=='/api/consul/services_name':return self.send({'code':20000,'services_name':sorted({r['name'] for r in catalog.values()})})
@@ -77,6 +83,15 @@ with tempfile.TemporaryDirectory() as d:
   assert call('groups')['groups']==[{'name':'bulk','count':6001}]
   result=call('instances',service='bulk',query='old-1',page=1,page_size=20);assert len(result['rows'])==20 and result['total']>20
   print('PASS Web assets, Host/Origin, auth, large catalog, pagination',flush=True)
+  vm_url=f'http://127.0.0.1:{up.server_port}/targets'
+  req('/api/action',dict(action='vmagent_targets',url=vm_url),401,auth=False)
+  vm=call('vmagent_targets',url=vm_url)
+  assert vm['total']==29 and vm['failed']==28 and vm['unique_instances']==25 and vm['unique_job_instances']==26 and vm['missing_instance']==1
+  assert len(vm['job_instances'])==26
+  assert {x['job'] for x in vm['job_instances'] if x['instance']=='host-00:9100'}=={'node_exporter','snmp_exporter'}
+  call('vmagent_targets',400,url='file:///etc/passwd')
+  call('vmagent_targets',502,url=f'http://127.0.0.1:{up.server_port}/invalid')
+  print('PASS vmagent read-only API, job pair deduplication, auth and errors',flush=True)
   data='new|first|192.0.2.1|9100||\nnew|second|192.0.2.1|9100|test|env=prod\n'
   plan=call('preview',format='txt',content=data);assert plan['counts']=={'planned':2} and not writes
   call('apply',400,ticket=plan['ticket'],confirm=False)
@@ -230,6 +245,54 @@ with tempfile.TemporaryDirectory() as d:
     page.locator('#loginForm button').click()
     expect(page.locator('#workspace')).to_be_visible(timeout=15000)
     expect(page.locator('#refresh')).to_be_enabled(timeout=15000)
+    page.locator('[data-view="vmagent"]').click()
+    page.locator('#vmagentUrl').fill(vm_url)
+    page.locator('#vmagentForm button[type=submit]').click()
+    expect(page.locator('#vmagentUnique')).to_have_text('26')
+    expect(page.locator('#vmagentSelectFiltered')).to_be_enabled()
+    page.locator('#vmagentJob').select_option(['node_exporter'])
+    page.locator('#vmagentSize').select_option('20')
+    expect(page.locator('#vmagentBody tr')).to_have_count(20)
+    page.locator('#vmagentPageCheck').check()
+    expect(page.locator('#vmagentSelectionSummary')).to_contain_text('已勾选 20 条')
+    page.locator('#vmagentNext').click()
+    expect(page.locator('#vmagentBody tr')).to_have_count(6)
+    page.locator('#vmagentSelectFiltered').click()
+    expect(page.locator('#vmagentSelectionSummary')).to_contain_text('已勾选 26 条')
+    page.locator('#vmagentJob').select_option(['node_exporter','snmp_exporter'])
+    page.locator('#vmagentQuery').fill('host-00:9100')
+    expect(page.locator('#vmagentBody tr')).to_have_count(3)
+    expect(page.locator('#vmagentList')).to_have_value('job\tinstance\nnode_exporter\thost-00:9100\nsnmp_exporter\thost-00:9100')
+    with page.expect_download() as di:
+     page.locator('#vmagentFilteredJson').click()
+    detail=json.loads(pathlib.Path(di.value.path()).read_text(encoding='utf-8'))
+    assert detail['failed']==3 and detail['unique_job_instances']==2 and len(detail['rows'])==3
+    page.locator('#vmagentSelectedOnly').check()
+    expect(page.locator('#vmagentBody tr')).to_have_count(2)
+    with page.expect_download() as di:
+     page.locator('#vmagentFilteredJson').click()
+    detail=json.loads(pathlib.Path(di.value.path()).read_text(encoding='utf-8'))
+    assert detail['scope']=='selected_filtered' and detail['failed']==2 and detail['unique_job_instances']==1 and all(x['job']=='node_exporter' for x in detail['rows'])
+    with page.expect_download() as di:
+     page.locator('#vmagentTxt').click()
+    assert pathlib.Path(di.value.path()).read_text(encoding='utf-8')=='job\tinstance\nnode_exporter\thost-00:9100\n'
+    with page.expect_download() as di:
+     page.locator('#vmagentCsv').click()
+    import csv
+    with pathlib.Path(di.value.path()).open(encoding='utf-8-sig',newline='') as cf:
+     csv_rows=list(csv.DictReader(cf))
+    assert len(csv_rows)==2 and all(x['job']=='node_exporter' and x['instance']=='host-00:9100' for x in csv_rows)
+    with page.expect_download() as di:
+     page.locator('#vmagentJson').click()
+    assert json.loads(pathlib.Path(di.value.path()).read_text(encoding='utf-8'))['failed']==28
+    page.locator('#vmagentClearSelection').click()
+    expect(page.locator('#vmagentFilteredJson')).to_be_disabled()
+    page.locator('#vmagentClearFilters').click()
+    expect(page.locator('#vmagentSelectionSummary')).to_contain_text('当前显示 28 条')
+    page.locator('#vmagentUrl').fill(vm_url+'/invalid')
+    expect(page.locator('#vmagentResult')).to_be_hidden()
+    page.locator('#vmagentForm button[type=submit]').click()
+    expect(page.locator('#vmagentError')).to_be_visible()
     page.locator('[data-view="import"]').click()
     expect(page.locator('#batchCard')).to_be_visible()
     expect(page.locator('#singleCard')).to_be_hidden()

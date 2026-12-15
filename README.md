@@ -121,3 +121,9 @@ git push origin v4.3.0
 登录 Web 控制台后进入「vmagent 异常实例」，填写 vmagent 根 URL、/targets 或 /api/v1/targets 地址并查询。工具通过后端只读 GET 获取 activeTargets，筛选 health 为 down 或 lastError 非空的记录，保留 job、instance、health、错误原因、采集地址和时间。Dropped Targets 不参与统计。未知状态单独统计；无 instance 标签的异常保留在明细，不进入清单。同一 instance 的多个异常 Target 保留各自行，清单按原始标签值精确去重；支持搜索、Job 筛选、分页、复制、TXT 下载（全部筛选结果而非当前页）、完整异常 JSON 下载。查询错误不会作为零异常显示，旧结果在重新查询、编辑地址或登出时清除。
 
 当前仅查询单个无需额外认证的 HTTP(S) 地址，不保存 vmagent 地址或结果，不转发 TenSunS 凭据；禁止 URL 内嵌凭据、重定向，默认验证 TLS 证书，响应大小上限 32 MiB，超时最多 60 秒。由运行 tensuns 的主机访问 vmagent（需网络可达）；不会写入 TenSunS 或 vmagent，不提供后台巡检。
+
+### vmagent Job 区分、选择与导出（后续开发）
+
+异常实例按精确的 (job, instance) 组合去重，而不是仅按 instance；不同 Job 的同名实例独立保留，同一组合的多个异常 Target 在明细中仍逐条显示。支持 Job 多选（未选表示全部，缺少 Job 也可筛选）、全文搜索、当前页勾选、跨页全选筛选结果、取消筛选勾选及清空全部。翻页与修改筛选保留选择；重新查询、修改 URL 或登出清除选择。默认显示全部筛选结果；勾选「仅显示已勾选」后，表格和当前结果导出都只使用当前筛选内的已选记录，明确提示筛选外勾选数量，不导出隐藏记录。
+
+复制和 TXT 为 Job、instance 两列（组合去重，反斜杠/制表符/换行转义）；当前明细 JSON/CSV 为表格六个数据字段的全部匹配页，不受分页限制，不去重，保留缺少 instance 的记录。JSON 保留精确值，CSV 疑似公式值加单引号以防公式注入。独立的「下载全部原始异常 JSON」忽略所有筛选和勾选。后端保留旧的全局 instance 统计字段，并新增 job_instances、unique_job_instances 组合字段。

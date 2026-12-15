@@ -236,41 +236,80 @@ $('syncPreview').onclick=()=>task(async()=>{if($('targetSnapshot').value)throw E
 loadProfiles().catch(e=>{message(e.message,true);$('target').placeholder='请输入 TenSunS Web URL'});
 
 let vmagentResult=null,vmagentPage=1;
+const vmagentSelection=new Set();
 function clearVmagent(){
- vmagentResult=null;vmagentPage=1;$('vmagentResult').hidden=true;$('vmagentError').hidden=true;
+ vmagentResult=null;vmagentPage=1;vmagentSelection.clear();$('vmagentResult').hidden=true;$('vmagentError').hidden=true;
  $('vmagentErrorText').textContent='';$('vmagentList').value='';$('vmagentBody').replaceChildren();
  $('vmagentQuery').value='';$('vmagentJob').replaceChildren();$('vmagentSummary').textContent='';
+ $('vmagentSelectedOnly').checked=false;$('vmagentPageCheck').checked=false;$('vmagentPageCheck').indeterminate=false;
+ $('vmagentSelectionSummary').textContent='';
 }
 function filteredVmagent(){
- const q=$('vmagentQuery').value,job=$('vmagentJob').value;
- return (vmagentResult?.rows||[]).filter(r=>(!job||r.job===job)&&contains(r,q));
+ const q=$('vmagentQuery').value,jobs=new Set(selected('vmagentJob'));
+ return (vmagentResult?.rows||[]).map((row,index)=>({row,index})).filter(({row:r})=>(!jobs.size||jobs.has(r.job))&&contains(r,q));
+}
+function displayedVmagent(items=filteredVmagent()){
+ return $('vmagentSelectedOnly').checked?items.filter(x=>vmagentSelection.has(x.index)):items;
+}
+function vmagentPairs(rows){
+ const seen=new Map();
+ for(const r of rows){if(!r.instance.trim())continue;const key=JSON.stringify([r.job,r.instance]);if(!seen.has(key))seen.set(key,{job:r.job,instance:r.instance});}
+ return [...seen.values()];
+}
+function vmagentTsv(pairs){
+ const escape=v=>v.replace(/\\/g,'\\\\').replace(/\t/g,'\\t').replace(/\r/g,'\\r').replace(/\n/g,'\\n');
+ return pairs.length?['job\tinstance',...pairs.map(r=>escape(r.job)+'\t'+escape(r.instance))].join('\n'):'';
+}
+function vmagentCsvText(rows){
+ const cols=['job','instance','health','last_error','scrape_url','last_scrape'];
+ const field=v=>{let s=String(v??'');if(/^[\s\u0000-\u001f]*[=+\-@]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+ return '\uFEFF'+[cols.join(','),...rows.map(r=>cols.map(k=>field(r[k])).join(','))].join('\r\n')+'\r\n';
 }
 function renderVmagent(){
  if(!vmagentResult)return;
- const items=filteredVmagent(),p=localPage(items,vmagentPage,Number($('vmagentSize').value));vmagentPage=p.p;
+ const filtered=filteredVmagent(),items=displayedVmagent(filtered),p=localPage(items,vmagentPage,Number($('vmagentSize').value));vmagentPage=p.p;
  const body=$('vmagentBody');body.replaceChildren();
- for(const r of p.rows){const tr=row(body,[r.instance||'（缺少 instance）',r.job||'—']);cell(tr,r.health,'status-conflict');for(const v of [r.last_error,r.scrape_url,r.last_scrape])cell(tr,v||'—');}
- if(!p.rows.length)empty(body,vmagentResult.failed?'没有匹配的异常记录':'当前未发现采集失败的 Target',6);
- $('vmagentPage').textContent='匹配 '+p.total+' / '+vmagentResult.failed+' 条 · '+p.p+' / '+p.pages;
+ for(const {row:r,index} of p.rows){
+  const tr=document.createElement('tr'),c=document.createElement('input');c.type='checkbox';c.checked=vmagentSelection.has(index);c.setAttribute('aria-label','选择 '+(r.job||'缺少 Job')+' / '+(r.instance||'缺少 instance'));
+  c.onchange=()=>{if(c.checked)vmagentSelection.add(index);else vmagentSelection.delete(index);renderVmagent()};
+  cell(tr,'','vmagent-check').append(c);cell(tr,r.job||'（缺少 Job）');cell(tr,r.instance||'（缺少 instance）');cell(tr,r.health,'status-conflict');
+  for(const v of [r.last_error,r.scrape_url,r.last_scrape])cell(tr,v||'—');body.append(tr);
+ }
+ if(!p.rows.length)empty(body,vmagentResult.failed?'没有匹配的异常记录':'当前未发现采集失败的 Target',7);
+ const selectedFiltered=filtered.filter(x=>vmagentSelection.has(x.index)).length,selectedPage=p.rows.filter(x=>vmagentSelection.has(x.index)).length;
+ $('vmagentSelectionSummary').textContent='已勾选 '+vmagentSelection.size+' 条 · 当前筛选内 '+selectedFiltered+' 条 · 筛选外 '+(vmagentSelection.size-selectedFiltered)+' 条（不会导出） · 当前显示 '+items.length+' 条';
+ $('vmagentPageCheck').checked=p.rows.length>0&&selectedPage===p.rows.length;$('vmagentPageCheck').indeterminate=selectedPage>0&&selectedPage<p.rows.length;
+ setPager('vmagentPageCheck',!p.rows.length);
+ $('vmagentPageCheck').onchange=()=>{for(const x of p.rows){if($('vmagentPageCheck').checked)vmagentSelection.add(x.index);else vmagentSelection.delete(x.index);}renderVmagent()};
+ $('vmagentPage').textContent='显示 '+p.total+' / '+vmagentResult.failed+' 条 · '+p.p+' / '+p.pages;
  setPager('vmagentPrev',p.p<=1);setPager('vmagentNext',p.p>=p.pages);
- const ids=[...new Set(items.map(r=>r.instance).filter(x=>x.trim()))].sort();
- $('vmagentList').value=ids.join('\n');
- $('vmagentListCount').textContent=ids.length+' 个 instance（包含全部匹配页，不受分页限制）';
- setPager('vmagentCopy',!ids.length);setPager('vmagentTxt',!ids.length);
+ setPager('vmagentSelectFiltered',!filtered.length||selectedFiltered===filtered.length);
+ setPager('vmagentDeselectFiltered',!selectedFiltered);setPager('vmagentClearSelection',!vmagentSelection.size);
+ const rows=items.map(x=>x.row),pairs=vmagentPairs(rows);
+ $('vmagentList').value=vmagentTsv(pairs);
+ $('vmagentListCount').textContent=rows.length+' 条 Target 明细 · '+pairs.length+' 个 Job + instance 组合（全部匹配页） · '+rows.filter(r=>!r.instance.trim()).length+' 条缺少 instance（仅保留在明细）';
+ setPager('vmagentCopy',!pairs.length);setPager('vmagentTxt',!pairs.length);setPager('vmagentFilteredJson',!rows.length);setPager('vmagentCsv',!rows.length);
 }
 $('vmagentUrl').oninput=clearVmagent;
 $('vmagentForm').onsubmit=e=>{e.preventDefault();task(async()=>{
  clearVmagent();
  try{
   const d=await call({action:'vmagent_targets',url:$('vmagentUrl').value.trim()});vmagentResult=d;
-  $('vmagentTotal').textContent=d.total.toLocaleString();$('vmagentFailed').textContent=d.failed.toLocaleString();$('vmagentUnique').textContent=d.unique_instances.toLocaleString();
-  $('vmagentSummary').textContent='查询时间：'+new Date().toLocaleString()+' · 缺少 instance 的异常 Target '+d.missing_instance+' 条 · 非 UP/DOWN 状态 '+d.unknown_health+' 条。缺少标签的记录保留在明细，不进入 instance 清单。';
-  $('vmagentJob').replaceChildren(new Option('全部 Job',''),...[...new Set(d.rows.map(r=>r.job).filter(Boolean))].sort().map(j=>new Option(j,j)));
+  $('vmagentTotal').textContent=d.total.toLocaleString();$('vmagentFailed').textContent=d.failed.toLocaleString();$('vmagentUnique').textContent=d.unique_job_instances.toLocaleString();
+  $('vmagentSummary').textContent='查询时间：'+new Date().toLocaleString()+' · 缺少 instance 的异常 Target '+d.missing_instance+' 条 · 非 UP/DOWN 状态 '+d.unknown_health+' 条。不同 Job 的同名 instance 单独统计。';
+  const counts=new Map();for(const r of d.rows)counts.set(r.job,(counts.get(r.job)||0)+1);
+  $('vmagentJob').replaceChildren(...[...counts.keys()].sort().map(j=>new Option((j||'（缺少 Job）')+' ('+counts.get(j)+')',j)));
   $('vmagentResult').hidden=false;renderVmagent();
  }catch(e){if(session){$('vmagentErrorText').textContent=e.message;$('vmagentError').hidden=false;}throw e}
 })};
-$('vmagentQuery').oninput=$('vmagentJob').onchange=$('vmagentSize').onchange=()=>{vmagentPage=1;renderVmagent()};
+$('vmagentQuery').oninput=$('vmagentJob').onchange=$('vmagentSize').onchange=$('vmagentSelectedOnly').onchange=()=>{vmagentPage=1;renderVmagent()};
+$('vmagentClearFilters').onclick=()=>{$('vmagentQuery').value='';for(const o of $('vmagentJob').options)o.selected=false;$('vmagentSelectedOnly').checked=false;vmagentPage=1;renderVmagent()};
+$('vmagentSelectFiltered').onclick=()=>{for(const x of filteredVmagent())vmagentSelection.add(x.index);renderVmagent()};
+$('vmagentDeselectFiltered').onclick=()=>{for(const x of filteredVmagent())vmagentSelection.delete(x.index);renderVmagent()};
+$('vmagentClearSelection').onclick=()=>{vmagentSelection.clear();renderVmagent()};
 $('vmagentPrev').onclick=()=>{vmagentPage--;renderVmagent()};$('vmagentNext').onclick=()=>{vmagentPage++;renderVmagent()};
-$('vmagentCopy').onclick=async()=>{const value=$('vmagentList').value;if(!value)return;try{await navigator.clipboard.writeText(value);message('已复制筛选后的去重 instance 清单')}catch{$('vmagentList').focus();$('vmagentList').select();message('无法自动复制，已选中清单，请使用 Ctrl/Cmd+C')}};
-$('vmagentTxt').onclick=()=>{const value=$('vmagentList').value;if(value)download('vmagent-failed-instances.txt',value+'\n')};
-$('vmagentJson').onclick=()=>{if(vmagentResult)download('vmagent-failed-targets.json',JSON.stringify(vmagentResult,null,2))};
+$('vmagentCopy').onclick=async()=>{const value=$('vmagentList').value;if(!value)return;try{await navigator.clipboard.writeText(value);message('已复制当前 Job + instance 清单')}catch{$('vmagentList').focus();$('vmagentList').select();message('无法自动复制，已选中清单，请使用 Ctrl/Cmd+C')}};
+$('vmagentTxt').onclick=()=>{const value=$('vmagentList').value;if(value)download('vmagent-current-job-instances.txt',value+'\n')};
+$('vmagentFilteredJson').onclick=()=>{const rows=displayedVmagent().map(x=>x.row);if(!rows.length)return;const job_instances=vmagentPairs(rows);download('vmagent-current-targets.json',JSON.stringify({scope:$('vmagentSelectedOnly').checked?'selected_filtered':'filtered',filters:{jobs:selected('vmagentJob'),query:$('vmagentQuery').value},failed:rows.length,unique_job_instances:job_instances.length,missing_instance:rows.filter(r=>!r.instance.trim()).length,job_instances,rows},null,2))};
+$('vmagentCsv').onclick=()=>{const rows=displayedVmagent().map(x=>x.row);if(rows.length)download('vmagent-current-targets.csv',vmagentCsvText(rows))};
+$('vmagentJson').onclick=()=>{if(vmagentResult)download('vmagent-all-failed-targets.json',JSON.stringify(vmagentResult,null,2))};

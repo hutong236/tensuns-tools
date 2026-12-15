@@ -40,21 +40,28 @@ fn parse(bytes:&[u8])->Result<Value>{
     let total=result.data.active.len();
     let mut rows=Vec::new();
     let mut instances=BTreeSet::new();
+    let mut job_instances=BTreeSet::new();
     let mut missing=0;
     let mut unknown=0;
     for t in result.data.active{
         if !t.health.eq_ignore_ascii_case("up")&&!t.health.eq_ignore_ascii_case("down"){unknown+=1;}
         if !t.health.eq_ignore_ascii_case("down")&&t.last_error.trim().is_empty(){continue;}
         let instance=t.labels.get("instance").cloned().unwrap_or_default();
-        if instance.trim().is_empty(){missing+=1;}else{instances.insert(instance.clone());}
+        let job=t.labels.get("job").cloned().unwrap_or_default();
+        if instance.trim().is_empty(){missing+=1;}else{
+            instances.insert(instance.clone());
+            job_instances.insert((job.clone(),instance.clone()));
+        }
         rows.push(json!({
-            "instance":instance,"job":t.labels.get("job").cloned().unwrap_or_default(),
+            "instance":instance,"job":job,
             "health":t.health,"last_error":t.last_error,
             "scrape_url":t.scrape_url,"last_scrape":t.last_scrape
         }));
     }
-    rows.sort_by(|a,b|a["instance"].as_str().cmp(&b["instance"].as_str()).then_with(||a["job"].as_str().cmp(&b["job"].as_str())));
+    rows.sort_by(|a,b|a["job"].as_str().cmp(&b["job"].as_str()).then_with(||a["instance"].as_str().cmp(&b["instance"].as_str())));
+    let job_instances=job_instances.into_iter().map(|(job,instance)|json!({"job":job,"instance":instance})).collect::<Vec<_>>();
     Ok(json!({"total":total,"failed":rows.len(),"unique_instances":instances.len(),
+        "unique_job_instances":job_instances.len(),"job_instances":job_instances,
         "missing_instance":missing,"unknown_health":unknown,"instances":instances,"rows":rows}))
 }
 
@@ -100,6 +107,18 @@ mod tests{
         assert_eq!(v["unique_instances"],2);assert_eq!(v["missing_instance"],1);
         assert_eq!(v["unknown_health"],1);
         assert_eq!(v["instances"],json!(["host:9100","other"]));
+        assert_eq!(v["unique_job_instances"],3);
+        assert_eq!(v["job_instances"],json!([{"job":"","instance":"other"},{"job":"a","instance":"host:9100"},{"job":"b","instance":"host:9100"}]));
+    }
+    #[test]
+    fn same_job_pair_is_deduplicated_but_rows_are_not(){
+        let v=parse(br#"{"status":"success","data":{"activeTargets":[
+          {"labels":{"job":"a","instance":"x"},"health":"down","scrapeUrl":"http://a/1"},
+          {"labels":{"job":"a","instance":"x"},"health":"down","scrapeUrl":"http://a/2"},
+          {"labels":{"job":"b","instance":"x"},"health":"down"}
+        ]}}"#).unwrap();
+        assert_eq!(v["failed"],3);assert_eq!(v["unique_job_instances"],2);
+        assert_eq!(v["rows"].as_array().unwrap().len(),3);
     }
     #[test]
     fn invalid_is_not_empty_success(){

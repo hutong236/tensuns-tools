@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- Distinguish failed instances by (job, instance), retain per-target rows, support multi-job filtering and cross-page selection.
+- Filtered and selected TXT/JSON/CSV exports follow the current display scope across all pages; keep separate full JSON export.
+- Add mock vmagent API and browser selection/export regression tests.
+
+
 ## 4.3.0
 - Add a read-only vmagent failed-target diagnostics page using `/api/v1/targets`.
 - Extract `labels.instance` from active targets with `health=down` or a nonempty `lastError`; retain per-target details and deduplicate the instance list.
