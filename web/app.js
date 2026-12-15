@@ -50,8 +50,34 @@ async function loadInstances(){const size=Number($('pageSize').value),query=$('q
 function setPager(id,disabled){const e=$(id);if(busy){e.dataset.previousDisabled=disabled?'1':'0';e.disabled=true}else e.disabled=disabled}
 function updateApply(){const conflicts=preview?.counts?.conflict||0;const planned=preview?.counts?.planned||0;$('apply').disabled=busy||!preview||!!preview.write_blocked||!$('confirm').checked||planned===0||(conflicts>0&&!$('skip').checked)}
 function invalidate(){preview=null;$('previewCard').hidden=true;$('confirm').checked=false;$('skip').checked=false;updateApply()}
-function renderPreview(){const items=preview.entries;const size=50;const body=$('previewBody');body.replaceChildren();for(const entry of items.slice((previewPage-1)*size,previewPage*size)){const tr=document.createElement('tr');cell(tr,statusNames[entry.status]||entry.status,'status-'+entry.status);for(const v of [entry.instance.name,entry.instance.ID,entry.instance.address,entry.instance.port,[entry.existing_groups.join(', '),(entry.reason==='case_conflict'?'大小写冲突':entry.reason==='ambiguous'?'ID 歧义':entry.reason==='id_conflict'?'配置冲突':''),(entry.existing_ids||[]).join(', ')].filter(Boolean).join('\n')])cell(tr,v);body.append(tr)}$('previewPage').textContent=previewPage+' / '+Math.max(1,Math.ceil(items.length/size));setPager('previewPrev',previewPage<=1);setPager('previewNext',previewPage*size>=items.length)}
-function showPreview(d,description=''){preview=d;previewPage=1;for(const [id,k] of [['planned','planned'],['unchanged','unchanged'],['conflicts','conflict']])$(id).textContent=preview.counts[k]||0;$('previewInfo').textContent=(description?description+' · ':'')+'共 '+preview.entries.length+' 条，预览有效期 10 分钟。执行前重新核对远端配置。'+(d.write_blocked?' 当前仅供查看，禁止执行：'+d.write_blocked+'。请在实例管理运行一致性诊断，待数据一致后重新预览。':'');$('previewCard').hidden=false;renderPreview();updateApply();message(d.write_blocked?'预览完成，但数据一致性检查未通过，禁止写入':'预览完成，尚未写入远端',!!d.write_blocked)}
+const previewReasons={case_conflict:'大小写冲突',ambiguous:'ID 歧义',id_conflict:'配置冲突'};
+function filteredPreview(){
+ if(!preview)return [];
+ const status=$('previewFilter').value,group=$('previewGroup').value,reason=$('previewReason').value,q=$('previewQuery').value.trim();
+ return preview.entries.filter(e=>(!status||e.status===status)&&(!group||e.instance.name===group)&&(!reason||e.reason===reason)&&(!q||contains([e,statusNames[e.status],previewReasons[e.reason]],q)));
+}
+function resetPreviewFilters(status=''){
+ $('previewFilter').value=status;$('previewGroup').value='';$('previewReason').value='';$('previewQuery').value='';previewPage=1;
+}
+function renderPreview(){
+ if(!preview)return;
+ const p=localPage(filteredPreview(),previewPage,Number($('previewSize').value));previewPage=p.p;
+ const body=$('previewBody');body.replaceChildren();
+ for(const entry of p.rows){
+  const tr=document.createElement('tr');
+  if(entry.status==='conflict')tr.className='preview-conflict';
+  cell(tr,statusNames[entry.status]||entry.status,'status-'+entry.status);
+  for(const v of [entry.instance.name,entry.instance.ID,entry.instance.address,entry.instance.port,[entry.existing_groups.join(', '),previewReasons[entry.reason],(entry.existing_ids||[]).join(', ')].filter(Boolean).join('\n')])cell(tr,v);
+  body.append(tr);
+ }
+ if(!p.rows.length)empty(body,'没有匹配的导入记录',6);
+ $('previewMatch').textContent='全部 '+preview.entries.length.toLocaleString()+' 条 · 匹配 '+p.total.toLocaleString()+' 条 · 当前显示 '+(p.total?((p.p-1)*Number($('previewSize').value)+1)+'–'+((p.p-1)*Number($('previewSize').value)+p.rows.length):'0')+' 条';
+ $('previewPage').textContent=p.p+' / '+p.pages;
+ $('previewJump').max=p.pages;$('previewJump').value=p.p;
+ for(const b of document.querySelectorAll('[data-preview-status]'))b.setAttribute('aria-pressed',String(b.dataset.previewStatus===$('previewFilter').value));
+ setPager('previewPrev',p.p<=1);setPager('previewNext',p.p>=p.pages);setPager('previewGo',p.pages<=1);setPager('previewDownload',p.total===0);
+}
+function showPreview(d,description=''){preview=d;$('previewGroup').replaceChildren(new Option('全部服务组',''),...[...new Set(d.entries.map(e=>e.instance.name))].sort().map(g=>new Option(g,g)));$('previewSize').value='50';resetPreviewFilters(d.counts.conflict?'conflict':'');for(const [id,k] of [['planned','planned'],['unchanged','unchanged'],['conflicts','conflict']])$(id).textContent=preview.counts[k]||0;$('previewInfo').textContent=(description?description+' · ':'')+'共 '+preview.entries.length+' 条，预览有效期 10 分钟。执行前重新核对远端配置。'+(d.counts.conflict?' 已默认显示配置冲突，可切换全部状态。':'')+(d.write_blocked?' 当前仅供查看，禁止执行：'+d.write_blocked+'。请在实例管理运行一致性诊断，待数据一致后重新预览。':'');$('previewCard').hidden=false;renderPreview();updateApply();message(d.write_blocked?'预览完成，但数据一致性检查未通过，禁止写入':'预览完成，尚未写入远端',!!d.write_blocked)}
 async function makePreview(format,content){invalidate();$('resultCard').hidden=true;showPreview(await call({action:'preview',format,content}))}
 const taskNames={completed:'已完成',failed:'失败',interrupted:'已中断',running:'执行中'};
 const reportNames={...statusNames,submitting:'提交中',accepted:'已接受',verified:'已验证',unverified:'未验证',failed_or_uncertain:'失败或不确定',not_attempted:'未执行'};
@@ -82,8 +108,15 @@ $('importForm').onsubmit=e=>{e.preventDefault();task(async()=>{const f=$('import
 $('singleForm').onsubmit=e=>{e.preventDefault();task(async()=>{const r={ID:$('singleId').value.trim(),name:$('singleName').value.trim(),address:$('singleAddress').value.trim(),port:Number($('singlePort').value),tags:JSON.parse($('singleTags').value||'[]'),meta:JSON.parse($('singleMeta').value||'{}')};await makePreview('json',JSON.stringify([r]))})};
 $('template').onclick=()=>{const f=$('importFormat').value;if(f==='xlsx'){task(async()=>{const d=await call({action:'template'});download(d.filename,d.content,d.encoding)});return;}const r={ID:'switch-01',name:'snmp_exporter',address:'192.0.2.11',port:161,tags:[],meta:{vendor:'huawei'}};const samples={txt:'# ServiceName|InstanceID|IP|Port|Tags|Meta\nsnmp_exporter|switch-01|192.0.2.11|161||vendor=huawei\n',csv:'ServiceName,InstanceID,IP,Port,Tags,Meta\nsnmp_exporter,switch-01,192.0.2.11,161,[],"{""vendor"":""huawei""}"\n',json:JSON.stringify([r],null,2)+'\n',jsonl:JSON.stringify(r)+'\n'};download('instances.'+f,samples[f])};
 $('confirm').onchange=$('skip').onchange=updateApply;
-$('previewPrev').onclick=()=>{if(previewPage>1){previewPage--;renderPreview()}};
-$('previewNext').onclick=()=>{if(preview&&previewPage*50<preview.entries.length){previewPage++;renderPreview()}};
+function changePreviewFilter(){previewPage=1;renderPreview()}
+$('previewQuery').oninput=$('previewFilter').onchange=$('previewGroup').onchange=$('previewReason').onchange=$('previewSize').onchange=changePreviewFilter;
+for(const b of document.querySelectorAll('[data-preview-status]'))b.onclick=()=>{if(!preview)return;const selected=b.dataset.previewStatus;const next=$('previewFilter').value===selected?'':selected;resetPreviewFilters(next);renderPreview()};
+$('previewClear').onclick=()=>{resetPreviewFilters();renderPreview()};
+$('previewPrev').onclick=()=>{previewPage--;renderPreview()};
+$('previewNext').onclick=()=>{previewPage++;renderPreview()};
+$('previewGo').onclick=()=>{previewPage=Math.floor(Number($('previewJump').value))||1;renderPreview()};
+$('previewJump').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('previewGo').click()}};
+$('previewDownload').onclick=()=>{const entries=filteredPreview();if(entries.length)download('import-preview-filtered.json',JSON.stringify(entries,null,2))};
 $('apply').onclick=()=>task(async()=>{if(!preview||preview.write_blocked||!$('confirm').checked)return;const ticket=preview.ticket,skip=$('skip').checked;invalidate();let d;progressTimer=setInterval(async()=>{try{const r=await fetch('/api/progress',{headers:{'X-TenSunS-Session':session},cache:'no-store'});const x=await r.json();if(x.running)message('执行中 · '+Object.entries(x.counts).map(([k,n])=>k+': '+n).join(' / '))}catch{}},1000);try{d=await call({action:'apply',ticket,confirm:true,skip_conflicts:skip})}finally{clearInterval(progressTimer)}lastReport=d.report||'';$('resultCard').hidden=false;$('resultSummary').textContent=(d.exit_code===0?'执行完成':'执行失败或结果未完全验证，请先核对报告')+' · '+Object.entries(d.counts).map(([k,n])=>k+': '+n).join(' / ')+(d.message?' · '+d.message:'');setPager('downloadResult',!lastReport);message(d.exit_code===0?'执行完成，请查看报告':'存在失败或未验证结果，请查看报告',d.exit_code!==0);await loadGroups()});
 $('downloadResult').onclick=()=>{if(lastReport)download('import-result.jsonl',lastReport)};
 $('exportRefresh').onclick=()=>task(loadGroups);
