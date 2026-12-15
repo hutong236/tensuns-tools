@@ -12,6 +12,7 @@ target_state={'first':dict(row('first','other'),port=161),'extra':row('extra','n
 target_writes=[]
 fail_id=None
 native_extra=[]
+native_transient=[]
 class Upstream(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
  def send(self,d,s=200):
@@ -21,7 +22,7 @@ class Upstream(BaseHTTPRequestHandler):
   if self.headers.get('Authorization')!='Bearer mock':return self.send({'code':50000})
   u=urlparse(self.path);is_target=u.path.startswith('/target/');catalog=target_state if is_target else state;path=u.path.removeprefix('/target')
   if path=='/api/consul/services_name':return self.send({'code':20000,'services_name':sorted({r['name'] for r in catalog.values()})})
-  if path=='/api/selfnode/service':return self.send({'code':20000,'all_list':[r['meta'] for r in catalog.values() if r['name']=='selfnode_exporter']+(native_extra if not is_target else [])})
+  if path=='/api/selfnode/service':return self.send({'code':20000,'all_list':[r['meta'] for r in catalog.values() if r['name']=='selfnode_exporter']+(native_extra+(native_transient.pop(0) if native_transient else []) if not is_target else [])})
   if path=='/api/consul/instances':
    g=parse_qs(u.query)['service_name'][0]
    return self.send({'code':20000,'instances':[dict(r,tags=r['tags'] or '无',meta=[r['meta']] if r['meta'] else '无') for r in catalog.values() if r['name']==g]})
@@ -156,14 +157,23 @@ with tempfile.TemporaryDirectory() as d:
   native_extra.append(dict(node['meta'],name='biprotal',instance='192.0.2.2:9100'))
   audit=call('audit')['selfnodes'];assert audit['native_count']==2 and audit['catalog_count']==1 and not audit['consistent'] and len(audit['native_only'])==1
   count=len(writes)
-  call('preview',409,format='txt',content='new|safe-new|192.0.2.3|9100||\n')
+  blocked=call('preview',format='txt',content='new|safe-new|192.0.2.3|9100||\n')
+  assert blocked['counts']=={'planned':1} and 'native=2, catalog=1' in blocked['write_blocked']
+  call('apply',409,ticket=blocked['ticket'],confirm=True,skip_conflicts=True)
+  assert len(writes)==count
   native_extra.clear()
   audit=call('audit')['selfnodes'];assert audit['consistent']
   plan=call('preview',format='txt',content='new|safe-new|192.0.2.3|9100||\n')
   native_extra.append(dict(node['meta'],name='biprotal'))
   call('apply',409,ticket=plan['ticket'],confirm=True,skip_conflicts=True)
   assert len(writes)==count
-  native_extra.clear();del state[node['ID']]
+  native_extra.clear()
+  plan=call('preview',format='txt',content='new|retry-safe|192.0.2.3|9100||\n')
+  assert plan['write_blocked'] is None
+  native_transient.append([dict(node['meta'],name='temporary')])
+  result=call('apply',ticket=plan['ticket'],confirm=True)
+  assert result['exit_code']==0 and writes[-1]=='retry-safe' and len(writes)==count+1
+  del state['retry-safe'];del state[node['ID']]
   call('snapshot_delete',400,source={'profile_id':source_profile,'snapshot_id':full['id']},confirm=False)
   temporary=call('snapshot_create',label='delete me',services=['new'])['snapshot']
   ref={'profile_id':source_profile,'snapshot_id':temporary['id']}

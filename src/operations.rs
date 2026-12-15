@@ -47,8 +47,17 @@ pub fn guard_selfnodes(api:&Api,old:&[Instance],wanted:&[Instance],groups:&[Stri
     Ok(())
 }
 pub fn write_catalog(api:&Api,wanted:&[Instance])->Result<Vec<Instance>>{
-    let groups=api.groups()?;let old=snapshot(api,&groups)?;
-    guard_selfnodes(api,&old,wanted,&groups)?;Ok(old)
+    // Agent and Catalog are separate reads; allow a short window for convergence.
+    // Re-read the entire Catalog on each attempt, never retry a write.
+    for attempt in 0..3 {
+        let groups=api.groups()?;let old=snapshot(api,&groups)?;
+        match guard_selfnodes(api,&old,wanted,&groups) {
+            Ok(())=>return Ok(old),
+            Err(e) if attempt==2=>return Err(e),
+            Err(e)=>{eprintln!("[WARN] consistency check: {e:#}; retrying read-only preflight");thread::sleep(Duration::from_secs(1));}
+        }
+    }
+    unreachable!()
 }
 fn record(file:&mut File,phase:&str,status:&str,r:&Instance,groups:Option<&[String]>)->Result<()> {
     let mut event=json!({"phase":phase,"status":status,"ID":r.id,"service":r.name});
