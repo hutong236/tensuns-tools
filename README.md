@@ -1,4 +1,4 @@
-# TenSunS CLI V4.3.0
+# TenSunS CLI V4.3.1
 
 Rust 重构版，通过 TenSunS Web API 批量管理自定义实例。运行无需 Bash、curl、jq 或 Python；Python 仅用于 CI 集成测试及打包。
 
@@ -87,11 +87,11 @@ XLSX 使用单工作表、同 CSV 六列，Tags/Meta 为 JSON 字符串；不接
 
 ## GitHub Actions
 
-main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许发布。main 上精确匹配 `release: v版本号` 的提交会在 CI 全部成功后自动创建版本标签及 Release，无需提前手动创建标签。版本标签必须与 Cargo.toml 一致，例如 v4.3.0。
+main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许发布。main 上精确匹配 `release: v版本号` 的提交会在 CI 全部成功后自动创建版本标签及 Release，无需提前手动创建标签。版本标签必须与 Cargo.toml 一致，例如 v4.3.1。
 
 ```bash
-git tag v4.3.0
-git push origin v4.3.0
+git tag v4.3.1
+git push origin v4.3.1
 ```
 
 首次 CI 结果以 Actions 为准；尚未在真实 TenSunS 环境联调。编译依赖、runner 可用性、实际系统兼容性需经 CI 和目标环境验证。
@@ -122,7 +122,7 @@ git push origin v4.3.0
 
 当前仅查询单个无需额外认证的 HTTP(S) 地址，不保存 vmagent 地址或结果，不转发 TenSunS 凭据；禁止 URL 内嵌凭据、重定向，默认验证 TLS 证书，响应大小上限 32 MiB，超时最多 60 秒。由运行 tensuns 的主机访问 vmagent（需网络可达）；不会写入 TenSunS 或 vmagent，不提供后台巡检。
 
-### vmagent Job 区分、选择与导出（后续开发）
+## V4.3.1：vmagent Job 区分、选择与导出
 
 异常实例按精确的 (job, instance) 组合去重，而不是仅按 instance；不同 Job 的同名实例独立保留，同一组合的多个异常 Target 在明细中仍逐条显示。支持 Job 多选（未选表示全部，缺少 Job 也可筛选）、全文搜索、当前页勾选、跨页全选筛选结果、取消筛选勾选及清空全部。翻页与修改筛选保留选择；重新查询、修改 URL 或登出清除选择。默认显示全部筛选结果；勾选「仅显示已勾选」后，表格和当前结果导出都只使用当前筛选内的已选记录，明确提示筛选外勾选数量，不导出隐藏记录。
 

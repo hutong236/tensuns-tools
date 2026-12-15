@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.3.1
 - Distinguish failed instances by (job, instance), retain per-target rows, support multi-job filtering and cross-page selection.
 - Filtered and selected TXT/JSON/CSV exports follow the current display scope across all pages; keep separate full JSON export.
 - Add mock vmagent API and browser selection/export regression tests.
