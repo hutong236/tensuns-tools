@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.3.0
+- Add a read-only vmagent failed-target diagnostics page using `/api/v1/targets`.
+- Extract `labels.instance` from active targets with `health=down` or a nonempty `lastError`; retain per-target details and deduplicate the instance list.
+- Search and filter by job, paginate details, copy/export all filtered instances as TXT, and download complete failed-target JSON.
+- Show persistent query errors, missing-instance counts and unknown health counts; clear stale results on URL edits, refresh and logout.
+- Validate HTTP(S) endpoints, disallow redirects and embedded credentials, cap response size and timeout; no TenSunS credentials forwarded.
+- Add Rust unit tests for endpoint normalization, target filtering, deduplication and invalid responses.
+- Limitations: one unauthenticated vmagent endpoint per query, no persisted endpoint or background monitoring.
+
+
 ## 4.2.2
 - Case-insensitive ID conflict checks, selfnode dual-source write guard and read-only diagnostics.
 - Improved instance, export, diff and report filters; local snapshot deletion with confirmation.

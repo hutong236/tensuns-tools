@@ -1,4 +1,4 @@
-# TenSunS CLI V4.2.6
+# TenSunS CLI V4.3.0
 
 Rust 重构版，通过 TenSunS Web API 批量管理自定义实例。运行无需 Bash、curl、jq 或 Python；Python 仅用于 CI 集成测试及打包。
 
@@ -87,11 +87,11 @@ XLSX 使用单工作表、同 CSV 六列，Tags/Meta 为 JSON 字符串；不接
 
 ## GitHub Actions
 
-main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许 tag 发布。版本标签必须与 Cargo.toml 一致，例如 v4.2.6。
+main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许发布。main 上精确匹配 `release: v版本号` 的提交会在 CI 全部成功后自动创建版本标签及 Release，无需提前手动创建标签。版本标签必须与 Cargo.toml 一致，例如 v4.3.0。
 
 ```bash
-git tag v4.2.6
-git push origin v4.2.6
+git tag v4.3.0
+git push origin v4.3.0
 ```
 
 首次 CI 结果以 Actions 为准；尚未在真实 TenSunS 环境联调。编译依赖、runner 可用性、实际系统兼容性需经 CI 和目标环境验证。
@@ -116,7 +116,7 @@ git push origin v4.2.6
 导入和同步按 ASCII 大小写不敏感的全局 ID 检查冲突，保留原始 ID；不同大小写不视为一致。发现 selfnode_exporter 时，写入预检和正式执行前比较原生自建主机 Meta 与 Catalog Meta 多重集合，不一致或查询失败则阻止整批写入（其他组也可能涉及全局 ID 冲突）。这不是原子锁；原生接口不返回 ID，无法证明所有 ID 完全可见。实例诊断只读。快照删除仅删除本地快照，不改变远端实例或历史任务报告。
 
 
-## vmagent 异常实例（开发版）
+## V4.3.0：vmagent 异常实例
 
 登录 Web 控制台后进入「vmagent 异常实例」，填写 vmagent 根 URL、/targets 或 /api/v1/targets 地址并查询。工具通过后端只读 GET 获取 activeTargets，筛选 health 为 down 或 lastError 非空的记录，保留 job、instance、health、错误原因、采集地址和时间。Dropped Targets 不参与统计。未知状态单独统计；无 instance 标签的异常保留在明细，不进入清单。同一 instance 的多个异常 Target 保留各自行，清单按原始标签值精确去重；支持搜索、Job 筛选、分页、复制、TXT 下载（全部筛选结果而非当前页）、完整异常 JSON 下载。查询错误不会作为零异常显示，旧结果在重新查询、编辑地址或登出时清除。
 
