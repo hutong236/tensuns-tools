@@ -1,4 +1,4 @@
-# TenSunS CLI V4.3.1
+# TenSunS CLI V4.3.2
 
 Rust 重构版，通过 TenSunS Web API 批量管理自定义实例。运行无需 Bash、curl、jq 或 Python；Python 仅用于 CI 集成测试及打包。
 
@@ -87,11 +87,11 @@ XLSX 使用单工作表、同 CSV 六列，Tags/Meta 为 JSON 字符串；不接
 
 ## GitHub Actions
 
-main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许发布。main 上精确匹配 `release: v版本号` 的提交会在 CI 全部成功后自动创建版本标签及 Release，无需提前手动创建标签。版本标签必须与 Cargo.toml 一致，例如 v4.3.1。
+main push、PR、手动运行及 v* tag 触发编译。Linux x64/ARM64、macOS Intel/Apple Silicon、Windows x64 各自原生 runner 执行 Rust 单测、release build、6001 实例模拟 API 集成测试，然后打包上传。所有平台通过后才允许发布。main 上精确匹配 `release: v版本号` 的提交会在 CI 全部成功后自动创建版本标签及 Release，无需提前手动创建标签。版本标签必须与 Cargo.toml 一致，例如 v4.3.2。
 
 ```bash
-git tag v4.3.1
-git push origin v4.3.1
+git tag v4.3.2
+git push origin v4.3.2
 ```
 
 首次 CI 结果以 Actions 为准；尚未在真实 TenSunS 环境联调。编译依赖、runner 可用性、实际系统兼容性需经 CI 和目标环境验证。
@@ -128,6 +128,6 @@ git push origin v4.3.1
 
 复制和 TXT 为 Job、instance 两列（组合去重，反斜杠/制表符/换行转义）；当前明细 JSON/CSV 为表格六个数据字段的全部匹配页，不受分页限制，不去重，保留缺少 instance 的记录。JSON 保留精确值，CSV 疑似公式值加单引号以防公式注入。独立的「下载全部原始异常 JSON」忽略所有筛选和勾选。后端保留旧的全局 instance 统计字段，并新增 job_instances、unique_job_instances 组合字段。
 
-### Job 多选交互优化（未发布）
+## V4.3.2：Job 多选交互优化
 
 Job 筛选改用带搜索的复选框下拉面板，无需 Ctrl/Shift；支持全选搜索结果、清空 Job、选中数量与标签提示、点击外部或 Escape 关闭。搜索仅缩小 Job 候选范围，不清除已选 Job；表格、分页、已勾选明细与导出范围继续沿用原有逻辑。

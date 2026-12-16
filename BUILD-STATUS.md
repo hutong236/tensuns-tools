@@ -1,3 +1,3 @@
-# V4.3.1
+# V4.3.2
 
-Feature commit b67deb0355d890a1410970cc7fff31461f992783 passed CI run 49507487761. Release is gated by the CI and release workflow: five-platform Rust tests, release builds, mock and Web integration tests, Linux Chromium regression tests, packaging and SHA256 verification. See GitHub Actions and Releases for the release commit results. Real vmagent environment acceptance has not been verified.
+UI fix commit 5c748df59a65cfe487bae74d10a33c71f4a746b4 passed CI run 49781753377. Release is gated by the CI and release workflow: five-platform Rust tests, release builds, mock and Web integration tests, Linux Chromium regression tests, packaging and SHA256 verification. See GitHub Actions and Releases for actual release results. Real vmagent environment acceptance has not been verified.

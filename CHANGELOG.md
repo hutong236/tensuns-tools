@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.3.2
 - Replace native vmagent multi-select with a searchable checkbox dropdown, selection count, selected labels, and bulk selection of matching jobs.
 - Update browser regression tests for search, multi-selection, keyboard dismissal and export consistency.
 
