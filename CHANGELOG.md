@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Replace native vmagent multi-select with a searchable checkbox dropdown, selection count, selected labels, and bulk selection of matching jobs.
+- Update browser regression tests for search, multi-selection, keyboard dismissal and export consistency.
+
+
 ## 4.3.1
 - Distinguish failed instances by (job, instance), retain per-target rows, support multi-job filtering and cross-page selection.
 - Filtered and selected TXT/JSON/CSV exports follow the current display scope across all pages; keep separate full JSON export.
